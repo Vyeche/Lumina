@@ -1464,6 +1464,11 @@ class SphereDocker(DockWidget):
             # First run: harmonize the default trio from the base color
             # instead of three fixed swatches.
             self._distribute_from(QColor(self._targets["base"]))
+            # The derived trio is the starting point, not an undoable step:
+            # undo would otherwise bring back the fixed defaults it replaced.
+            self._hist_timer.stop()
+            self._hist_last = self._hist_state()
+            self._sync_history_buttons()
         self._rebuild_sphere()
         LOG.info("SphereDocker.__init__ COMPLETE")
         # Build stamp for bug reports: version + the actual loaded file, so a
