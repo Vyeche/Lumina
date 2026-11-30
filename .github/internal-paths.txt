@@ -1,0 +1,29 @@
+# Paths a pull request to the public copy may not add (the hygiene check):
+# agents' and editors' working state, private reviews, reference paintings
+# and internal calibration tools. Gitea (the working repo) keeps some of
+# these; the GitHub sync drops them.
+.agent/
+.claude/
+.opencode/
+.omp/
+CLAUDE.md
+.mcp.json
+PRODUCT.md
+documentation/PeerReview*
+documentation/announcements/
+*Ref Tester*
+lumina_log.txt
+tools/calibrate_derivation.py
+tools/centre_base_check.py
+tools/compare_profiles.py
+tools/fit_global.py
+tools/fit_light_geometry.py
+tools/hdr_blast_radius.py
+tools/hdr_transfer.py
+tools/measure_references.py
+tools/reference_calibration.py
+tools/ref_native.py
+tools/stage_probe.py
+tools/survey_dial.py
+tools/variant_matrix.py
+tools/verify_clamp.py

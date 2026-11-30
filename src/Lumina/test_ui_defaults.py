@@ -23,7 +23,10 @@ except ImportError:
 requires_qt = pytest.mark.skipif(not _HAS_QT, reason="PyQt5 not installed")
 
 if _HAS_QT:
-    if not os.environ.get("DISPLAY") and sys.platform.startswith("linux"):
+    # Offscreen by default, so results don't depend on the desktop: a real
+    # window system sends whole-window expose paints that the repaint-area
+    # tests count. LUMINA_TEST_DISPLAY=1 shows the widgets on screen.
+    if os.environ.get("LUMINA_TEST_DISPLAY") != "1":
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 sys.path.insert(0, "src")

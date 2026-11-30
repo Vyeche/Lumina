@@ -163,7 +163,7 @@ def test_cached_value_is_immutable(monkeypatch):
 def test_release_reuses_cache_across_drag_cycle():
     """Full → drag preview → release: release hits, preview never cached."""
     import os
-    if not os.environ.get("DISPLAY") and sys.platform.startswith("linux"):
+    if os.environ.get("LUMINA_TEST_DISPLAY") != "1":
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     _app_or_skip()
     from Lumina.sphere_docker import SphereDocker

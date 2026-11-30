@@ -1,0 +1,59 @@
+# Security scan, report-only: gitleaks (secrets), semgrep (code bugs),
+# trivy (dependencies with known holes). Runs on the local PS4 runner.
+# Shared script and pinned tools: Public/ci-scan. A red check means
+# "read the log"; nothing requires it, so it never blocks a merge.
+# Copy to .gitea/workflows/security-scan.yml (not .github/, so GitHub mirrors ignore it).
+name: security-scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 5 * * 1"   # Mondays: re-check dependencies for newly found holes
+  workflow_dispatch:
+
+# A newer run of the same kind on the same branch cancels the older one,
+# so scans don't pile up on the PS4 runner.
+concurrency:
+  group: security-scan-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    runs-on: ps4
+    timeout-minutes: 30
+    env:
+      CI_SCAN_REF: v1
+      TOKEN: ${{ github.token }}
+      EVENT: ${{ github.event_name }}
+      BEFORE: ${{ github.event.before }}
+    steps:
+      - name: Get the code and the scanner
+        run: |
+          set -eu
+          # Pass the job token to git through the environment, not the command line.
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
+                 GIT_CONFIG_VALUE_0="Authorization: token ${TOKEN}"
+          rm -rf src .ci-scan
+          git clone --quiet "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" src
+          git -C src fetch --quiet origin "${GITHUB_REF}"
+          git -C src checkout --quiet --detach "${GITHUB_SHA}" 2>/dev/null \
+            || git -C src checkout --quiet --detach FETCH_HEAD
+          git -C src log --oneline -1
+          git clone --quiet --depth 1 --branch "${CI_SCAN_REF}" \
+            "${GITHUB_SERVER_URL}/Public/ci-scan.git" .ci-scan
+
+      - name: Scan
+        run: |
+          # gitleaks: only the new commits for pushes and pull requests,
+          # the whole history on the weekly and manual runs.
+          range=""
+          if [ "$EVENT" = pull_request ] && [ -n "${GITHUB_BASE_REF:-}" ]; then
+            range="origin/${GITHUB_BASE_REF}..HEAD"
+          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] \
+               && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+               && git -C src cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            range="${BEFORE}..HEAD"
+          fi
+          CI_SCAN_TOKEN="$TOKEN" SCAN_GIT_RANGE="$range" .ci-scan/scan.sh src

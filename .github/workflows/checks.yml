@@ -1,0 +1,171 @@
+# Checks for the public GitHub copy (Vyeche/Lumina), modelled on Audra's gauntlet.
+# Gitea runs .gitea/workflows only, so these run on GitHub alone.
+#
+#   plan      which lanes a change needs (docs-only changes skip the tests)
+#   lint      actionlint over these workflows
+#   hygiene   no secrets, internal files or files over 5 MB in what a change adds
+#   tests     the plugin's pytest suite under an offscreen Qt (no Krita needed)
+#   required  "lumina / required": fails if any lane the plan asked for failed.
+#             Make it the only required check on main, so new lanes need no settings change.
+#   guard     HOL Guard's repository scan, attestation and public verification. Only on
+#             pushes to main, weekly (a verification lasts 7 days) and by hand.
+#
+# Safety: pull_request (never pull_request_target), so a PR's code runs with a read-only
+# token and no secrets; actions and downloads are pinned (commit SHA or SHA-256); checkout
+# keeps no credentials; every job has a timeout; a newer push to a PR cancels the old run.
+
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 6 * * 1"      # Mondays: keeps HOL Guard's 7-day verification fresh
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BASE_REF: ${{ github.event.pull_request.base.ref || 'main' }}
+  ACTIONLINT_VERSION: "1.7.12"
+  # SHA-256 of actionlint_1.7.12_linux_amd64.tar.gz (matches the release's checksums.txt)
+  ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      code: ${{ steps.plan.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        name: Which checks this change needs
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          git fetch --no-tags origin "$BASE_REF"
+          changed=$(git diff --name-only "origin/$BASE_REF"...HEAD)
+          echo "$changed"
+          # Docs and pictures only: no tests.
+          if printf '%s\n' "$changed" | grep -vqE '\.(md|png|jpe?g|gif|svg|txt)$|^documentation/|^images/'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  lint:
+    name: lint (actionlint)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: actionlint ${{ env.ACTIONLINT_VERSION }} (checksum-pinned)
+        run: |
+          url="https://github.com/rhysd/actionlint/releases/download/v$ACTIONLINT_VERSION/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/actionlint.tgz" "$url"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/actionlint.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/actionlint.tgz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+  hygiene:
+    name: hygiene (secrets, internal files, big files)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git fetch --no-tags origin "$BASE_REF"
+      - run: bash tools/checks/hygiene.sh "origin/$BASE_REF"
+
+  tests:
+    name: tests (pytest, offscreen Qt)
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # Krita 5.2 bundles Python 3.10, so test on that.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.10"
+      - name: Qt runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - name: Test dependencies
+        run: python -m pip install --disable-pip-version-check pytest PyQt5
+      - name: Tests
+        run: python -m pytest -q src/Lumina
+
+  required:
+    name: lumina / required
+    if: always()
+    needs: [plan, lint, hygiene, tests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every check the plan asked for passed
+        env:
+          PLAN: ${{ needs.plan.result }}
+          LINT: ${{ needs.lint.result }}
+          HYGIENE: ${{ needs.hygiene.result }}
+          TESTS: ${{ needs.tests.result }}
+          CODE: ${{ needs.plan.outputs.code }}
+        run: |
+          echo "plan=$PLAN lint=$LINT hygiene=$HYGIENE tests=$TESTS (code changed: $CODE)"
+          fail=0
+          [ "$PLAN" = success ] || { echo "::error::the plan job failed"; fail=1; }
+          [ "$LINT" = success ] || { echo "::error::lint: actionlint found a problem in the workflows"; fail=1; }
+          [ "$HYGIENE" = success ] || { echo "::error::hygiene: see its log (secrets, internal files or big files)"; fail=1; }
+          if [ "$CODE" = true ] && [ "$TESTS" != success ]; then
+            echo "::error::tests failed: see that job's log"
+            fail=1
+          fi
+          exit $fail
+
+  guard:
+    name: HOL Guard (scan, attestation, verification)
+    # Never on pull requests: the scan attests and uploads SARIF, which needs write
+    # permissions a fork's PR doesn't get.
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+      security-events: write
+    uses: hashgraph-online/hol-guard/.github/workflows/guarded-repository.yml@e3e98ad8970c974801c3a958bb1014e1882fd0bf  # v3.60.0
+    with:
+      profile: strict-security
+      fail_on_severity: critical
+      upload_sarif: true
+      visibility: public
