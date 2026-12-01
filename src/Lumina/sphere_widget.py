@@ -355,7 +355,8 @@ class SphereWidget(QWidget):
                 if self._preview is not None and hasattr(self._preview, "set_active"):
                     preview = self._preview
                     preview.set_active(True)            # the click pop...
-                    QTimer.singleShot(160, lambda: preview.set_active(False))
+                    from .color_controls import run_later
+                    run_later(preview, 160, lambda: preview.set_active(False))
                 self._sample(where, "brush")
                 event.accept()
                 return

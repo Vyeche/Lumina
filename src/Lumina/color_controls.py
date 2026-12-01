@@ -34,16 +34,28 @@ TYPED_READOUT_STYLE = (
 )
 
 
+def run_later(owner, ms: int, fn) -> None:
+    """Call ``fn`` once after ``ms`` milliseconds, unless ``owner`` is gone.
+
+    QTimer.singleShot with a lambda outlives the widget the lambda touches:
+    if the panel is closed in between, the call hits a deleted C++ object and
+    raises, and PyQt aborts the process on an exception in a callback. A
+    timer parented to the owner is deleted with it and never fires.
+    """
+    timer = QTimer(owner)
+    timer.setSingleShot(True)
+    timer.timeout.connect(fn)
+    timer.timeout.connect(timer.deleteLater)
+    timer.start(ms)
+
+
 def _flash_clamped(widget) -> None:
     """Brief amber outline marking a clamped commit. Purely visual."""
     try:
         original = widget.styleSheet()
         widget.setStyleSheet(
             original + "QLineEdit { border: 1px solid #c98a2e; }")
-        QTimer.singleShot(
-            300,
-            lambda: widget.setStyleSheet(original),
-        )
+        run_later(widget, 300, lambda: widget.setStyleSheet(original))
     except Exception:  # pragma: no cover - cosmetic only
         pass
 

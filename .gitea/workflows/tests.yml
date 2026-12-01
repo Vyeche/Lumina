@@ -1,0 +1,55 @@
+# The plugin's test suite on the local PS4 runner, so Gitea pull requests are
+# tested before they merge (GitHub runs the same suite in checks.yml).
+# The runner works on the host: no containers, no actions, so this job clones
+# the code itself, like security-scan.yml. Python packages (pytest, PyQt5) live
+# in a virtual environment kept between runs in the runner's cache folder.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ps4
+    timeout-minutes: 30
+    env:
+      TOKEN: ${{ github.token }}
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Get the code
+        run: |
+          set -eu
+          # The job token goes to git through the environment, not the command line.
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
+                 GIT_CONFIG_VALUE_0="Authorization: token ${TOKEN}"
+          rm -rf src
+          git clone --quiet "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" src
+          git -C src fetch --quiet origin "${GITHUB_REF}"
+          git -C src checkout --quiet --detach "${GITHUB_SHA}" 2>/dev/null \
+            || git -C src checkout --quiet --detach FETCH_HEAD
+          git -C src log --oneline -1
+
+      - name: Python and test packages
+        run: |
+          set -eu
+          python3 --version
+          venv="${XDG_CACHE_HOME:-$HOME/.cache}/lumina-ci/venv-$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          if [ ! -x "$venv/bin/python" ]; then
+            python3 -m venv "$venv"
+          fi
+          "$venv/bin/python" -m pip install --quiet --disable-pip-version-check --upgrade pytest PyQt5
+          echo "$venv" > venv-path
+
+      - name: Tests
+        run: |
+          set -eu
+          venv=$(cat venv-path)
+          cd src
+          "$venv/bin/python" -m pytest -q -p no:cacheprovider src/Lumina

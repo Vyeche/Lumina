@@ -60,7 +60,7 @@ from .sphere_widget import EDGE_GLIDE, SphereWidget
 from .color_controls import (Accent, ColorSampler, ColorSlider,
                              CollapsibleSection, RecentColors, SettingsPanel,
                              KnobRipple, SparkleBurst, SweatEmitter,
-                             TypedReadout, _flash_clamped)
+                             TypedReadout, _flash_clamped, run_later)
 from .tooltip import set_tooltip as _set_tooltip
 from .derivation import derive as derive_targets
 from .derivation import cusp as _hue_cusp, from_slider as _lch_to_rgb, to_slider as _rgb_to_lch
@@ -2713,8 +2713,8 @@ class SphereDocker(DockWidget):
                 clipboard.setText(text)
             label.setText("copied")
             # Only restore if nothing else overwrote the flash meanwhile.
-            QTimer.singleShot(
-                800,
+            run_later(
+                label, 800,
                 lambda: label.setText(text) if label.text() == "copied" else None)
         except Exception:  # pragma: no cover - UI only
             LOG.exception("_on_hex_pressed failed")
