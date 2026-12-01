@@ -131,8 +131,9 @@ and reflected light after, the highlight last.
 
 ## 6. Try the presets
 
-Six presets ship with the plugin: **Artistic**, **Real**, **Nocturne**,
-**Gloss**, **Matte** and **Neon**. Each one fully defines the look, so
+Seven presets ship with the plugin: **Artistic**, **Real**, **Nocturne**,
+**Gloss**, **Matte**, **Neon** and **Candle**. Candle adds warm amber highlights
+and deep shadows, like a dim room lit by candlelight. Each one fully defines the look, so
 switching never leaves the previous preset's glow or ambient behind. Click the
 lit preset again to switch it off: the lighting you had before comes back.
 

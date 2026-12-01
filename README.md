@@ -55,7 +55,7 @@ switched on and off](images/lumina_demo.gif)
 - **Krita's colour, both ways** — an eyedropper pick or any colour you choose in
   Krita replaces the selected target, in the active layer's colour space
   (Display P3 layers included); Lumina's picks never come back as new targets.
-- **Six lighting presets** — Artistic, Real, Nocturne, Gloss, Matte and Neon.
+- **Seven lighting presets** — Artistic, Real, Nocturne, Gloss, Matte, Neon and Candle.
   Click one again to switch it off and get your lighting back; the lit preset is
   remembered across restarts.
 - **Settings persistence** — your setup is saved as you work and restored next

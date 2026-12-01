@@ -361,6 +361,13 @@ _PRESETS = (
                 "contrast": 122, "specular": 16, "diffuse": 45, "glow": 85,
                 "tone": 145, "mixer": "Additive", "spec_max": 75, "rim": 30,
                 "rim_mix": 75, "sky": 2, "ground": 1}},
+    {"key": "candle", "label": "Candle", "glyph": "sun",
+     "accent": Accent.AMBER,
+     "tip": "Candle: warm amber highlights, dim room, deep shadows",
+     "values": {"highlight": (1, 0.58, 0.22), "ambient": 2, "intensity": 55,
+                "contrast": 115, "specular": 18, "diffuse": 65, "glow": 5,
+                "tone": 100, "mixer": "Blended", "spec_max": 65, "rim": 5,
+                "rim_mix": 35, "sky": 0, "ground": 2}},
 )
 
 HEADER_BTN = 38         # gear / eyedropper size in the header row
