@@ -14,8 +14,9 @@ cd Lumina
 python3 -m pytest src/Lumina/ -q
 ```
 
-All 78 tests should pass: the stdlib suite (parser, engine, calibration)
-plus the offscreen-Qt suite (readouts, sliders, docker state machine).
+Every test should pass: the stdlib suite (parser, engine, calibration)
+plus the offscreen-Qt suite (readouts, sliders, docker state machine). The
+Qt tests run offscreen by default; `LUMINA_TEST_DISPLAY=1` shows them.
 
 ## Trying changes in Krita (flatpak)
 
@@ -45,6 +46,38 @@ useful, but never commit it.
   generator; keep both copies in sync.
 - **Release zips** contain `Lumina/` + `Lumina.desktop` from `src/`,
   excluding logs and caches (see the `v2.4.0`/`v2.5.0` assets for the layout).
+
+## Adding a lighting preset
+
+A preset is one entry in `_PRESETS` in `src/Lumina/sphere_docker.py`; the
+panel builds its button, caption and tooltip from it and splits the presets
+across the two columns beside the sphere. Keep the total at eight or fewer
+(four a side) so the columns stay within the sphere's height.
+
+1. **Find the look in Krita.** Tune Contrast in the main panel, then open
+   **Advanced** at the bottom and tune Intensity, Ambient, Specular,
+   Diffuse, Glow, Tone, Rim, Rim Tint, Sky, Ground and the mixer until a few
+   different base colours all read well. Note the numbers the rows show:
+   the table uses the same units. The highlight colour and `spec_max` have
+   no slider; start from the preset you copy and adjust them in the table.
+2. **Add the entry.** Copy an existing preset and change `key` (lower case,
+   unique), `label` (one short word, it sits under the button), `tip`
+   (`"Name: what it looks like"`), `accent` (an `Accent` colour from
+   `color_controls.py`) and `glyph` (an existing icon: `sparkle`, `layers`,
+   `moon`, `gloss`, `disc`, `bolt`, `sun`, `target`, `grid`; a new icon
+   needs a `_draw_<name>` method in `ToolButton`). `values` holds the
+   lighting only: `highlight` is an RGB triple from 0 to 1, and a preset
+   never sets the Shade, Base or Light colours.
+3. **Test it.** `python3 -m pytest src/Lumina/ -q` covers every preset
+   (it applies, it stays lit through colour changes, its button shows up).
+   If your look has a clear character (darker, glossier, more saturated),
+   add an assertion for it to `test_presets_look_like_their_names` in
+   `test_ui_defaults.py`.
+4. **Document it.** Add it to the preset lists in `README.md`,
+   `documentation/GettingStarted.md` and `src/Lumina/MANUAL.md` +
+   `MANUAL.html`.
+5. **Show it.** Put a screenshot of the sphere with your preset lit (on a
+   base colour or two) in the pull request.
 
 ## Pull requests
 

@@ -2464,3 +2464,20 @@ def test_canvas_changed_never_touches_krita_mid_switch():
     d.canvasChanged(None)            # closed again before the switch ran
     app.processEvents()
     assert touched == [], touched
+
+
+@requires_qt
+def test_every_preset_in_the_table_gets_a_button_beside_the_sphere(monkeypatch):
+    """A new preset is one entry in _PRESETS: the panel splits however many
+    there are across the two columns (first half, rounded up, on the left)."""
+    _app_or_skip()
+    from Lumina import sphere_docker as SD
+    extra = dict(SD._PRESETS[1], key="candle", label="Candle")
+    monkeypatch.setattr(SD, "_PRESETS", SD._PRESETS + (extra,))
+    d = SD.SphereDocker()
+    left, right = d._preset_cols
+    shown = [btn for col in (left, right) for btn in col.findChildren(type(d._preset_btns[0]))]
+    assert len(d._preset_btns) == len(SD._PRESETS) == 7
+    assert sorted(b.key for b in shown) == sorted(p["key"] for p in SD._PRESETS)
+    assert len(left.findChildren(type(d._preset_btns[0]))) == 4
+    d.close()
