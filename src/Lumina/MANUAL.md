@@ -186,7 +186,7 @@ not fit, so nothing spills out over the dockers below it:
 
 ### Presets
 
-One-click looks flanking the sphere, three per side. Each sets the highlight color,
+One-click looks flanking the sphere, up to four per side. Each sets the highlight color,
 lighting sliders and mixer mode together (never the target colors):
 
 | Button | What it does |
@@ -197,6 +197,7 @@ lighting sliders and mixer mode together (never the target colors):
 | **Gloss** | Tight bright highlight, slick and punchy. |
 | **Matte** | Even clay-like falloff, no specular hotspot. |
 | **Neon** | Saturated and blooming, coloured light. |
+| **Candle** | Warm amber highlights, dim room, deep shadows. |
 
 A preset stays lit while the lighting still matches it — picking or editing
 colors does not switch it off. **Click it again to turn it off**: the lighting

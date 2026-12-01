@@ -1871,6 +1871,46 @@ def test_presets_look_like_their_names():
     assert stats["nocturne"][0] < 0.75 * stats["artistic"][0], stats
     assert stats["gloss"][2] > stats["matte"][2] + 0.1, stats
     assert stats["neon"][1] > stats["matte"][1] + 0.1, stats
+    assert stats["candle"][0] < 0.9 * stats["real"][0], stats
+
+
+@requires_qt
+def test_candle_button_uses_a_distinct_flame_glyph():
+    _app_or_skip()
+    from Lumina.sphere_docker import ToolButton
+    d = _switch_docker()
+    candle = next(button for button in d._preset_btns if button.key == "candle")
+    sun = d.light_type_row._buttons["Sun"]
+    assert candle.glyph == "flame" and "flame" in ToolButton.GLYPHS
+    assert sun.glyph == "sun"
+    assert not candle.isChecked()
+    candle.click()
+    assert candle.isChecked()
+    candle.click()
+    assert not candle.isChecked()
+
+
+@requires_qt
+def test_candle_highlights_are_warmer_on_a_neutral_base():
+    _app_or_skip()
+    from PyQt5.QtGui import QColor
+    from Lumina.sphere_docker import _PRESETS
+    d = _switch_docker()
+    d._save_settings = lambda: None
+    d._send_to_krita = lambda c: None
+    d._sphere_render_size = 48
+    d._on_target_changed("base")
+    d._assign_target(QColor("#808080"))
+    warmth = {}
+    for preset in _PRESETS:
+        if preset["key"] not in ("real", "candle"):
+            continue
+        d._apply_preset_values(preset["values"])
+        img = d._render_sphere()
+        pixels = [img.pixelColor(x, y) for y in range(48) for x in range(48)
+                  if img.pixelColor(x, y).alpha() >= 200]
+        warmth[preset["key"]] = sum(c.redF() - c.blueF() for c in pixels) / len(pixels)
+    assert warmth["candle"] > warmth["real"] + 0.002, warmth
 
 
 @requires_qt
@@ -2476,19 +2516,21 @@ def test_canvas_changed_never_touches_krita_mid_switch():
 
 
 @requires_qt
-def test_every_preset_in_the_table_gets_a_button_beside_the_sphere(monkeypatch):
+@pytest.mark.parametrize("count", [7, 8])
+def test_every_preset_in_the_table_gets_a_button_beside_the_sphere(monkeypatch, count):
     """A new preset is one entry in _PRESETS: the panel splits however many
     there are across the two columns (first half, rounded up, on the left)."""
     _app_or_skip()
     from Lumina import sphere_docker as SD
-    extra = dict(SD._PRESETS[1], key="candle", label="Candle")
-    monkeypatch.setattr(SD, "_PRESETS", SD._PRESETS + (extra,))
+    extra = dict(SD._PRESETS[1], key="testextra", label="Extra")
+    monkeypatch.setattr(SD, "_PRESETS", (SD._PRESETS + (extra,))[:count])
     d = SD.SphereDocker()
     left, right = d._preset_cols
     shown = [btn for col in (left, right) for btn in col.findChildren(type(d._preset_btns[0]))]
-    assert len(d._preset_btns) == len(SD._PRESETS) == 7
+    assert len(d._preset_btns) == len(SD._PRESETS) == count
     assert sorted(b.key for b in shown) == sorted(p["key"] for p in SD._PRESETS)
     assert len(left.findChildren(type(d._preset_btns[0]))) == 4
+    assert len(right.findChildren(type(d._preset_btns[0]))) == count - 4
     d.close()
 
 
