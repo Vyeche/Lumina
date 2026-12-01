@@ -47,6 +47,9 @@ jobs:
           "$venv/bin/python" -m pip install --quiet --disable-pip-version-check --upgrade pytest PyQt5
           echo "$venv" > venv-path
 
+      - name: Odd things
+        run: python3 src/tools/checks/odd_things.py
+
       - name: Tests
         run: |
           set -eu
