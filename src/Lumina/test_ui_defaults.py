@@ -1385,7 +1385,9 @@ def test_lemon_pops_on_click_holds_a_little_larger_and_settles_on_release():
     from Lumina.color_controls import ColorSampler
 
     def run(lemon):
-        peak, end = lemon._pop, time.time() + 2.0
+        # Generous: on a slow runner the first processEvents also works
+        # through timers left by earlier tests.
+        peak, end = lemon._pop, time.time() + 10.0
         while time.time() < end:
             QApplication.processEvents()
             peak = max(peak, lemon._pop)
@@ -1396,6 +1398,7 @@ def test_lemon_pops_on_click_holds_a_little_larger_and_settles_on_release():
 
     lemon = ColorSampler()
     assert lemon._pop == 1.0
+    QApplication.processEvents()                    # drain earlier tests' events
     lemon.set_active(True)                          # press
     assert run(lemon) > 1.15
     assert lemon._pop == lemon.HOLD_SCALE           # held: a little larger
@@ -1872,6 +1875,22 @@ def test_presets_look_like_their_names():
 
 
 @requires_qt
+def test_candle_button_uses_a_distinct_flame_glyph():
+    _app_or_skip()
+    from Lumina.sphere_docker import ToolButton
+    d = _switch_docker()
+    candle = next(button for button in d._preset_btns if button.key == "candle")
+    sun = d.light_type_row._buttons["Sun"]
+    assert candle.glyph == "flame" and "flame" in ToolButton.GLYPHS
+    assert sun.glyph == "sun"
+    assert not candle.isChecked()
+    candle.click()
+    assert candle.isChecked()
+    candle.click()
+    assert not candle.isChecked()
+
+
+@requires_qt
 def test_candle_highlights_are_warmer_on_a_neutral_base():
     _app_or_skip()
     from PyQt5.QtGui import QColor
@@ -2090,8 +2109,8 @@ def test_full_render_runs_off_the_ui_thread_and_matches():
     interval = __import__("sys").getswitchinterval()
     t0 = _t.monotonic()
     d._rebuild_sphere_now()
+    submit_s = _t.monotonic() - t0
     assert d._full_running is not None
-    assert (_t.monotonic() - t0) < 0.1               # did not render in step
     import sys as _sys
     assert abs(_sys.getswitchinterval() - d.BG_SWITCH_INTERVAL) < 1e-6
     _wait_full_render(app, d)
@@ -2101,8 +2120,14 @@ def test_full_render_runs_off_the_ui_thread_and_matches():
     base, size, _fq = d._prepare_render()
     assert d.processor.has_full_render(base, size, size)
     d.processor.clear_full_cache()
+    t1 = _t.monotonic()
     want = d.processor.render_image(base, size, size, full_quality=True)
+    render_s = _t.monotonic() - t1
     assert got.size() == want.size() and got == want
+    # Did not render in step: handing the render to the worker takes a small
+    # part of what drawing it on the UI thread takes, on fast and slow
+    # machines alike (a fixed 0.1 s failed on the PS4 runner).
+    assert submit_s < 0.5 * render_s, (submit_s, render_s)
     d.close()
 
 
@@ -2507,3 +2532,23 @@ def test_every_preset_in_the_table_gets_a_button_beside_the_sphere(monkeypatch, 
     assert len(left.findChildren(type(d._preset_btns[0]))) == 4
     assert len(right.findChildren(type(d._preset_btns[0]))) == count - 4
     d.close()
+
+
+@requires_qt
+def test_a_flash_timer_never_fires_on_a_deleted_widget():
+    """The clamp flash restores the style 300 ms later. If the widget is
+    deleted first (panel closed), the restore must not run: on a dead
+    object it raised, and PyQt aborts the process on that."""
+    app = _app_or_skip()
+    import time
+    from PyQt5 import sip
+    from PyQt5.QtWidgets import QLineEdit
+    from Lumina.color_controls import _flash_clamped
+    w = QLineEdit()
+    _flash_clamped(w)
+    sip.delete(w)
+    end = time.time() + 0.5
+    while time.time() < end:
+        app.processEvents()
+        time.sleep(0.01)
+    # The conftest hook fails this test if the restore raised.

@@ -60,7 +60,7 @@ from .sphere_widget import EDGE_GLIDE, SphereWidget
 from .color_controls import (Accent, ColorSampler, ColorSlider,
                              CollapsibleSection, RecentColors, SettingsPanel,
                              KnobRipple, SparkleBurst, SweatEmitter,
-                             TypedReadout, _flash_clamped)
+                             TypedReadout, _flash_clamped, run_later)
 from .tooltip import set_tooltip as _set_tooltip
 from .derivation import derive as derive_targets
 from .derivation import cusp as _hue_cusp, from_slider as _lch_to_rgb, to_slider as _rgb_to_lch
@@ -361,7 +361,7 @@ _PRESETS = (
                 "contrast": 122, "specular": 16, "diffuse": 45, "glow": 85,
                 "tone": 145, "mixer": "Additive", "spec_max": 75, "rim": 30,
                 "rim_mix": 75, "sky": 2, "ground": 1}},
-    {"key": "candle", "label": "Candle", "glyph": "sun",
+    {"key": "candle", "label": "Candle", "glyph": "flame",
      "accent": Accent.AMBER,
      "tip": "Candle: warm amber highlights, dim room, deep shadows",
      "values": {"highlight": (1, 0.58, 0.22), "ambient": 2, "intensity": 55,
@@ -551,7 +551,7 @@ class ToolButton(QPushButton):
     """
 
     GLYPHS = ("gear", "eyedropper", "sparkle", "layers", "grid", "target",
-              "point", "sun", "spot", "area", "gloss")
+              "point", "sun", "flame", "spot", "area", "gloss")
 
     def __init__(self, accent: Accent = Accent.NEUTRAL, checked: bool = False,
                  glyph: str = "target", size: int = 30, checkable: bool = True,
@@ -695,6 +695,23 @@ class ToolButton(QPushButton):
             p.drawLine(QPointF(cx + math.cos(a) * 5.0, cy + math.sin(a) * 5.0),
                        QPointF(cx + math.cos(a) * 6.6, cy + math.sin(a) * 6.6))
 
+    def _draw_flame(self, p, cx, cy, col):
+        """Teardrop flame with a smaller tongue, for the Candle preset."""
+        p.setPen(QPen(col, 1.35, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        outline = QPainterPath(QPointF(cx + 0.3, cy - 6.2))
+        outline.cubicTo(cx + 0.8, cy - 2.9, cx + 4.8, cy - 1.0, cx + 4.8, cy + 1.5)
+        outline.cubicTo(cx + 4.8, cy + 4.2, cx + 2.8, cy + 6.0, cx, cy + 6.0)
+        outline.cubicTo(cx - 2.7, cy + 6.0, cx - 4.8, cy + 4.2, cx - 4.8, cy + 1.5)
+        outline.cubicTo(cx - 4.8, cy - 1.7, cx - 1.3, cy - 2.7, cx + 0.3, cy - 6.2)
+        outline.closeSubpath()
+        p.drawPath(outline)
+
+        tongue = QPainterPath(QPointF(cx - 1.4, cy + 3.8))
+        tongue.cubicTo(cx - 1.6, cy + 2.5, cx - 0.1, cy + 1.4, cx + 0.4, cy + 0.1)
+        tongue.cubicTo(cx + 1.3, cy + 1.5, cx + 2.0, cy + 2.9, cx + 1.5, cy + 3.8)
+        p.drawPath(tongue)
+
     def _draw_disc(self, p, cx, cy, col):
         """Plain even disc, for the flat Matte preset."""
         pen = QPen(col, 1.5)
@@ -796,6 +813,7 @@ class ToolButton(QPushButton):
                 "target": self._draw_target,
                 "moon": self._draw_moon,
                 "sun": self._draw_sun,
+                "flame": self._draw_flame,
                 "disc": self._draw_disc,
                 "bolt": self._draw_bolt,
                 "point": self._draw_point,
@@ -2720,8 +2738,8 @@ class SphereDocker(DockWidget):
                 clipboard.setText(text)
             label.setText("copied")
             # Only restore if nothing else overwrote the flash meanwhile.
-            QTimer.singleShot(
-                800,
+            run_later(
+                label, 800,
                 lambda: label.setText(text) if label.text() == "copied" else None)
         except Exception:  # pragma: no cover - UI only
             LOG.exception("_on_hex_pressed failed")
