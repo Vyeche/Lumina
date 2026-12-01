@@ -9,8 +9,11 @@
   "packageRules": [
     {
       "description": "One pull request for all the pinned workflow actions",
-      "matchManagers": ["github-actions"],
-      "groupName": "workflow actions"
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "workflow actions",
+      "separateMajorMinor": false
     }
   ]
 }
