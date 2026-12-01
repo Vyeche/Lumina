@@ -1,0 +1,64 @@
+# Tripwire (from Terminal Launcher): a pull request from outside the project
+# that changes the files guarding the checks (the workflows, tools/checks/,
+# the tests' conftest.py, review settings, .gitattributes) fails this check
+# until a maintainer has looked and added the label `gauntlet-ok`. The checks
+# live in those files, so without this a pull request could switch them off
+# in the same change.
+#
+# Why pull_request_target here (and only here): it runs this file as it is on
+# main, so a pull request can't edit the tripwire away. That trigger is only
+# safe because this job never checks out or runs the pull request's code: it
+# reads the list of changed file names and the labels, with a read-only token.
+# Keep it that way (tools/checks/odd_things.py fails if this file gains a
+# checkout).
+name: tripwire
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions: {}
+
+concurrency:
+  group: tripwire-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  tripwire:
+    name: tripwire
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Guard files changed by someone outside the project?
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          ASSOCIATION: ${{ github.event.pull_request.author_association }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+        run: |
+          case "$ASSOCIATION" in
+            OWNER|MEMBER|COLLABORATOR) echo "From the project ($ASSOCIATION): nothing to check."; exit 0 ;;
+          esac
+          case " $LABELS " in
+            *" gauntlet-ok "*) echo "A maintainer added gauntlet-ok: passing."; exit 0 ;;
+          esac
+          files="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')"
+          # GitHub lists at most 3,000 files; a longer list can't prove the guard files are untouched.
+          listed="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename' | wc -l)"
+          total="$(gh api "repos/$REPO/pulls/$PR" --jq '.changed_files')"
+          if [ "$listed" -ne "$total" ]; then
+            echo "::error::This pull request changes $total files, more than GitHub lists ($listed), so the Tripwire can't check them all. A maintainer will look and add the gauntlet-ok label."
+            exit 1
+          fi
+          guarded="$(printf '%s\n' "$files" | grep -E '^(\.github/|\.gitea/|tools/checks/|src/Lumina/conftest\.py$|\.coderabbit\.yaml$|AGENTS\.md$|\.gitattributes$)' | sort -u || true)"
+          if [ -z "$guarded" ]; then echo "No guard files changed."; exit 0; fi
+          token="tripwire-$RANDOM$RANDOM"   # file names are shown as plain text, never as workflow commands
+          echo "::stop-commands::$token"
+          echo "This pull request changes files that guard the checks:"
+          printf '  %s\n' "$guarded"
+          echo "::$token::"
+          echo "::error::This pull request changes the checks' own files. That's fine, a maintainer just needs to look first: they'll add the gauntlet-ok label, and this check passes."
+          exit 1

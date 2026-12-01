@@ -3,7 +3,9 @@
 #
 #   plan      which lanes a change needs (docs-only changes skip the tests)
 #   lint      actionlint over these workflows
-#   hygiene   no secrets, internal files or files over 5 MB in what a change adds
+#   hygiene   no secrets, internal files or files over 5 MB in what a change adds, and
+#             tools/checks/odd_things.py over the whole tree (hidden characters, symlinks,
+#             stray binaries, run permissions, the plugin's imports, pinned actions)
 #   tests     the plugin's pytest suite under an offscreen Qt (no Krita needed)
 #   required  "lumina / required": fails if any lane the plan asked for failed.
 #             Make it the only required check on main, so new lanes need no settings change.
@@ -85,7 +87,7 @@ jobs:
           "$RUNNER_TEMP/actionlint" -color
 
   hygiene:
-    name: hygiene (secrets, internal files, big files)
+    name: hygiene (secrets, internal files, big files, odd things)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -97,6 +99,8 @@ jobs:
           persist-credentials: false
       - run: git fetch --no-tags origin "$BASE_REF"
       - run: bash tools/checks/hygiene.sh "origin/$BASE_REF"
+      - name: Odd things (hidden characters, symlinks, binaries, run permissions, imports, pinned actions)
+        run: python3 tools/checks/odd_things.py
 
   tests:
     name: tests (pytest, offscreen Qt)
