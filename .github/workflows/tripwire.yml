@@ -70,8 +70,8 @@ jobs:
             if [ -n "$pushed" ] && [ -n "$labeled" ] && [[ "$labeled" > "$pushed" ]]; then approved=yes; fi
           fi
 
-          token="tripwire-$RANDOM$RANDOM"   # file names are shown as plain text, never as workflow commands
-          echo "::stop-commands::$token"
+          marker="tripwire-$RANDOM$RANDOM"   # file names are shown as plain text, never as workflow commands
+          echo "::stop-commands::$marker"
           if [ "$listed" -ne "$total" ]; then
             echo "This pull request changes $total files, more than GitHub lists ($listed), so the Tripwire can't check them all."
           fi
@@ -79,7 +79,7 @@ jobs:
             echo "This pull request changes files that guard the checks:"
             printf '  %s\n' "$guarded"
           fi
-          echo "::$token::"
+          echo "::$marker::"
           if [ "$approved" = yes ]; then echo "A maintainer added gauntlet-ok after the latest push: passing."; exit 0; fi
           echo "::error::This pull request changes the checks' own files (or too many to list). That's fine, a maintainer just needs to look at this version first: they'll add the gauntlet-ok label (again, after a new push), and this check passes."
           exit 1
