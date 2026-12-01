@@ -1,0 +1,6 @@
+# actionlint 1.7.12 (the version checks.yml pins) predates GitHub's
+# ubuntu-26.04 runner label (stable since 2026-09-17) and reports it as
+# unknown. Declare it here; drop this once a pinned actionlint knows it.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04

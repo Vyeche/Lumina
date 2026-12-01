@@ -41,7 +41,7 @@ env:
 jobs:
   plan:
     name: plan
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -70,7 +70,7 @@ jobs:
 
   lint:
     name: lint (actionlint)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -88,7 +88,7 @@ jobs:
 
   hygiene:
     name: hygiene (secrets, internal files, big files, odd things)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -106,7 +106,7 @@ jobs:
     name: tests (pytest, offscreen Qt)
     needs: plan
     if: needs.plan.outputs.code == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -133,7 +133,7 @@ jobs:
     name: lumina / required
     if: always()
     needs: [plan, lint, hygiene, tests]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}
     steps:

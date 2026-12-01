@@ -1,0 +1,19 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "ignorePresets": [
+    "mergeConfidence:age-confidence-badges"
+  ],
+  "packageRules": [
+    {
+      "description": "One pull request for all the pinned workflow actions",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "workflow actions",
+      "separateMajorMinor": false
+    }
+  ]
+}
