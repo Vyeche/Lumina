@@ -6,6 +6,9 @@ one real file: what an earlier test saved (undo history, colours) changed
 what a later one saw, and results differed between a desktop that had run
 the suite before and a fresh CI runner.
 """
+import sys
+import traceback
+
 import pytest
 
 try:
@@ -22,3 +25,29 @@ def _isolated_settings(tmp_path):
     folder = str(tmp_path / "settings")
     QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, folder)
     yield
+
+
+# PyQt5 aborts the whole process when a slot or timer callback raises and
+# sys.excepthook is Python's default, which hides the error and kills the
+# run. Record such exceptions instead and fail the test they happened in,
+# with the traceback (the same thing pytest-qt does).
+_slot_errors = []
+
+
+def _record_slot_error(etype, value, tb):
+    _slot_errors.append("".join(traceback.format_exception(etype, value, tb)))
+
+
+@pytest.fixture(autouse=True)
+def _fail_on_slot_exceptions():
+    previous = sys.excepthook
+    sys.excepthook = _record_slot_error
+    _slot_errors.clear()
+    try:
+        yield
+    finally:
+        sys.excepthook = previous
+    if _slot_errors:
+        errors = list(_slot_errors)
+        _slot_errors.clear()
+        pytest.fail("exception in a Qt callback:\n" + "\n".join(errors), pytrace=False)
