@@ -81,7 +81,7 @@ across the two columns beside the sphere. Keep the total at eight or fewer
 
 ## Pull requests
 
-Run `python3 tools/checks/odd_things.py` before pushing (CI does too); an outside pull request that changes the checks themselves waits for a maintainer's `gauntlet-ok` label (the Tripwire).
+Run `python3 tools/checks/odd_things.py` before pushing (CI does too); an outside pull request that changes the checks themselves waits for a maintainer's `gauntlet-ok` label (the Tripwire), given again after any new push.
 
 Small, focused PRs against `main`, with tests for behavior changes and a
 note in the PR description about how it was verified (suite + in-Krita if
