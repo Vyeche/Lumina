@@ -1991,8 +1991,11 @@ class SphereDocker(DockWidget):
         # "Gloss", and the uneven columns pushed the sphere off centre). Past
         # the sphere's largest size, the outer stretches keep the group
         # centred rather than leaving the spare width on one side.
-        left_col = _preset_column((0, 1, 2))
-        right_col = _preset_column((3, 4, 5))
+        # Any number of presets: the first half (rounded up) on the left, the
+        # rest on the right, so a new preset is one entry in _PRESETS.
+        half = (len(_PRESETS) + 1) // 2
+        left_col = _preset_column(range(half))
+        right_col = _preset_column(range(half, len(_PRESETS)))
         col_w = max(left_col.sizeHint().width(), right_col.sizeHint().width())
         left_col.setFixedWidth(col_w)
         right_col.setFixedWidth(col_w)
