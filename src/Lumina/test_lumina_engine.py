@@ -37,6 +37,20 @@ def test_corners_are_outside_silhouette():
     assert not e.mask_grid()[0][0]
 
 
+def test_tiny_bgra_sphere_keeps_shade_in_antialiased_corners():
+    mod = load_engine()
+    e = mod.ColorEngine()
+    raw = e.render_bgra((0.8, 0.3, 0.1), 4, 4)
+    pixels = [raw[i:i + 4] for i in range(0, len(raw), 4)]
+
+    # On a 4x4 sphere each corner has one interior neighbour, diagonally in.
+    for corner, neighbour in ((0, 5), (3, 6), (12, 9), (15, 10)):
+        edge, inside = pixels[corner], pixels[neighbour]
+        assert 0 < edge[3] < inside[3] == 255
+        assert any(inside[:3])
+        assert edge[:3] == inside[:3]
+
+
 def test_all_light_types_render():
     mod = load_engine()
     base = (205.0 / 255.0, 92.0 / 255.0, 92.0 / 255.0)
