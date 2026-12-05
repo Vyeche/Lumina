@@ -12,6 +12,7 @@ manual, see [`../src/Lumina/MANUAL.md`](../src/Lumina/MANUAL.md)
 | [GettingStarted.md](GettingStarted.md) | Install, enable, and a walkthrough with screenshots. Start here. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Module layout, data flow, design decisions, deploy commands. |
 | [TestingGuide.md](TestingGuide.md) | The test suites and how to run them. |
+| [PeerReview40.md](PeerReview40.md) | Locked post-2.6.0 peer-review decisions (follow-up to #39): release-final, derivation provenance, render-cost protocol, regression gate, schema v6, held defaults. Docs-only; no behavior change. |
 | [Lumina.md](Lumina.md) | The original design brief, kept as written. |
 
 ## Krita and Qt reference
