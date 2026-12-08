@@ -271,7 +271,8 @@ Pick one under **Settings → Helper**.
 
 - **Tips when they help.** The first time you use something (the sphere, a
   Recent pick, undo, Before / Now, the sliders, Settings), your helper flies
-  over and points at it with a short tip. Every so often it offers one you
+  over and points at it with a short tip; the tip and the glow round the
+  control stay until you click anywhere. Every so often it offers one you
   have not seen yet. Right-click it for **A tip, please**, **A lighting
   idea** or **Tell me a joke**.
 - **Never in your way.** It fades while you paint and never talks within 20
@@ -283,15 +284,23 @@ Pick one under **Settings → Helper**.
   away.
 - **A bit of fun.** Right-click → **Do a trick**: spin, dance, sneeze,
   juggle, faint, zoomies, bounce off the corners, or self-destruct (just
-  kidding). Carry it about too long and it gets happy, or cries. Its eyes
+  kidding). Right-click → **Change helper** switches between Lumen and
+  Luna. Carry it about too long and it gets happy, or cries. Its eyes
   follow your pointer.
 - **Luna** walks rather than flies, and trots when it is a long way. To go
   up or down she crouches, eyes on the spot, and pounces with a little
   chirp. She flicks her plume of a tail, goes limp like a real ragdoll when
-  you pick her up, and has tricks of her own: **Stretch**, **Yawn**,
-  **Wash**, **Knead** and **Flop over**. Pet her (click) and she kneads and
-  purrs. She yawns before she curls up to sleep, and stretches when she
-  wakes.
+  you pick her up, and has tricks of her own: **Walk**, **Stretch**,
+  **Yawn**, **Wash**, **Chest wash**, **Knead** and **Flop over**. Pet her (click) and
+  she kneads and purrs, too content to look about much. She yawns before
+  she sleeps, as a loaf, curled up with her tail over her nose, or belly-up
+  with her toe beans showing, and twitches a whisker or a paw as she
+  dreams. When she wakes she stretches and gives herself a shake.
+- **Luna's look.** She has big, soft eyes that close slowly when she is
+  sleepy, three whiskers a side, and a pink collar with a little bell that
+  glows in your Light colour. Her face turns towards whatever she is watching; walking,
+  she turns her head into the stride. When she flops over, her tail curls round onto her flank
+  and her toe beans show.
 - **Hide it** from its menu, or untick **Show helper** in Settings.
 
 ## Right-click the panel

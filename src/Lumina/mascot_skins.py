@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from typing import Dict, List
 
 from PyQt5.QtCore import QPointF, QRectF, Qt
-from PyQt5.QtGui import (QColor, QLinearGradient, QPainter, QPainterPath, QPen,
+from PyQt5.QtGui import (QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen,
                          QRadialGradient)
 
 
@@ -68,17 +68,22 @@ class Pose:
     perk: float = 0.0         # 0..1 ears forward: curious
     # A whole-body move (a skin draws the ones it knows, and ignores the
     # rest): its name and how far through it is, 0..1. Names: "bow" (a
-    # stretch), "yawn", "groom", "knead", "flop", "crouch", "air", "land".
+    # stretch), "yawn", "groom" (a face wash), "chest" (a chest wash),
+    # "knead", "flop", "crouch", "air", "land".
     act: str = ""
     act_p: float = 0.0
     trot: float = 0.0         # 0..1 a long trip: trot rather than walk
     purr: float = 0.0         # 0..1 contented: half-closed eyes, a soft rumble
+    nap: str = ""             # how it sleeps: "" or "loaf", "curl" (a crescent), "sprawl"
+    whisker: float = 0.0      # -1..1 a whisker twitch (in its sleep)
     # The face (set by the skin while acting, or by mascot.py):
     mouth: float = 0.0        # 0..1 open wide (a yawn)
     tongue: float = 0.0       # 0..1 the tongue out (a lick)
     squint: float = 0.0       # 0..1 eyes squeezed shut
     lids: float = 0.0         # 0..1 heavy, half-closed eyelids (contented)
     ear_flat: float = 0.0     # 0..1 ears out and down
+    soft_mouth: float = 0.0   # 0..1 a relaxed, sleepy mouth (just a tiny soft line)
+    three_q: float = 0.0      # 0..1 the head turned three-quarters toward +x (side-on poses)
 
     def but(self, **kw) -> "Pose":
         """A copy with some fields changed."""
@@ -100,6 +105,11 @@ class Skin:
     eye_y = -3.5         # eye line
     eye_dx = 3.4         # each eye's distance from the middle
     neck_y = 4.0         # where a collar or scarf goes
+    # How far it reaches, sitting (antennae or ears to feet): the speech
+    # bubble sits just above (or below) this
+    top, bottom = -20.0, 14.0
+    # The part that catches the mouse: (left, top, right, bottom)
+    hit = (-11.0, -12.0, 11.0, 10.0)
 
     def draw(self, p: QPainter, pose: Pose) -> None:   # pragma: no cover
         raise NotImplementedError
@@ -233,23 +243,233 @@ class LunaSkin(Skin):
     blurb = "A little ragdoll moon cat"
     flies = False    # cats walk (and pounce)
     gender = "she"
-    head_top, head_w, eye_y, eye_dx, neck_y = -14.4, 12.2, -4.6, 4.6, 5.6
+    head_top, head_w, neck_y = -14.4, 12.2, 5.6
+    top, bottom = -19.5, 23.0
+    hit = (-14.0, -16.0, 14.0, 23.0)      # her head, body and paws (not the tail)
 
     CREAM = QColor(250, 244, 234)
     CREAM_LO = QColor(226, 212, 196)
-    POINT = QColor(126, 98, 86)          # seal point
-    POINT_LO = QColor(92, 70, 62)
-    LINE = QColor(120, 98, 90, 150)      # a soft outline so she reads on light paper
-    INK = QColor(74, 56, 52)             # eyes shut, mouth, whiskers
-    EYE = QColor(92, 150, 222)           # ragdoll blue
+    POINT = QColor(140, 126, 122)        # soft blue-grey taupe point
+    POINT_LO = QColor(104, 93, 92)
+    LINE = QColor(138, 126, 120, 200)   # #8a7e78: a soft warm taupe      # a soft outline so she reads on light paper
+    INK = QColor(74, 56, 52)             # eyes shut
+    MOUTH = (112, 76, 66)                # a warm dark brown, never black
+
+    # Her eyes (the owner's eye spec, revised for youth): big, round,
+    # wide-eyed kitten eyes set below the middle of her head (a tall,
+    # round forehead, a short muzzle bridge). The iris fills the whole
+    # opening (no white showing, only a soft cream glint at the inner
+    # corner), a smooth gradient from soft royal blue to pastel sky-cyan;
+    # a big velvety navy pupil (70 % of the eye's width) glides toward
+    # the pointer; one large soft catchlight and a small one opposite.
+    # No creases or lines above or under the eye: the lids blend into the
+    # fur. The lids still carry the expressions: a slow blink, eyes that
+    # lift into happy arcs, a wider, rounder look when curious.
+    EYE_LOOK = dict(
+        rx=2.9, ry=2.95,                 # the opening: half width, half height
+        round=0.9,                       # 0 an almond .. 1 round: a big, soft oval
+        iris=1.1,                        # the iris overfills it: the lids always frame it,
+                                         # even looking aside (never a white, blank stare)
+        lid_clip=0.09,                   # the lid rests softly on the iris's top
+        pupil=0.68,                      # a large, soft pupil: its height, of the iris's
+        pupil_aspect=0.86,               # a soft oval (not a slit)
+        travel=0.25,                     # pupil travel, of the opening (at most 25 %)
+        glint_follow=0.18,               # catchlights follow the pupil this much
+        glint=0.45,                      # the big catchlight's radius, of the pupil's
+        iris_top=(70, 104, 206), iris_low=(156, 224, 248),
+        pupil_col=(24, 28, 58), pupil_edge=(50, 62, 112),
+        rim=(96, 112, 150, 70), tear=(255, 246, 232, 170),
+        sclera=(250, 248, 244),          # only a sliver shows, at the corners
+        lash=(112, 86, 82),              # a soft, simple lid curve (no liner, no wings)
+    )
+    eye_y, eye_dx = -3.4, 4.4
+    NOSE_DY = 0.8                        # nose, mouth and whiskers sit this much lower
+    eye_r = 3.5                         # glasses: a lens round each eye
+
+    def _lid_curves(self, rx: float, h: float, close: float, smile: float,
+                    wide: float, rnd: float = 0.0, dome: float = 0.0):
+        """The two lids as cubic Béziers in eye-local units (u toward the
+        outer corner, v down): (corner_in, c1, c2, corner_out) for the upper
+        lid and (corner_out, c1, c2, corner_in) for the lower one."""
+        def mix(a: float, b: float) -> float:            # almond -> round
+            return a + (b - a) * rnd
+        q = 4.0 / 3.0                                     # a cubic half-ellipse
+        inner, outer = QPointF(-rx, mix(0.3, 0.0)), QPointF(rx, mix(-0.25, 0.0))
+        # the lower lid: a soft curve under the eye; smiling, it rises into
+        # an upward curve
+        lo = [QPointF(mix(0.6, 1.0) * rx, h * (mix(1.15, q) - 1.8 * smile)),
+              QPointF(mix(-0.55, -1.0) * rx, h * (mix(1.2, q) - 1.85 * smile))]
+        # the upper lid: arched (wider when curious); closing, it comes
+        # down onto the lower lid, its middle relaxing lower than its
+        # corners on the way (a flat lid would look bored)
+        # closing, the lower lid flattens into the shut eye's shallow curve
+        # (so a blink never shows a deep U)
+        shut = [QPointF(0.55 * rx, 0.75 * h), QPointF(-0.55 * rx, 0.75 * h)]
+        lo = [QPointF(a.x() + (b.x() - a.x()) * close, a.y() + (b.y() - a.y()) * close)
+              for a, b in zip(lo, shut)]
+        inner = QPointF(inner.x(), inner.y() + (0.2 * h - inner.y()) * close)
+        outer = QPointF(outer.x(), outer.y() + (0.2 * h - outer.y()) * close)
+        up = [QPointF(mix(-0.55, -1.0) * rx, -mix(1.32, q) * h * wide),
+              QPointF(mix(0.6, 1.0) * rx, -mix(1.36, q) * h * wide)]
+        # a blink's lid relaxes lower in the middle on the way; a drowsy
+        # lid (dome) keeps a soft rounded arch all the way down, so it never
+        # goes flat (stern) and lands right on the shut crease
+        sag = (0.5 - 1.5 * dome) * h * math.sin(math.pi * close)
+        up = [QPointF(u.x() + (l.x() - u.x()) * close, u.y() + (l.y() - u.y()) * close + sag)
+              for u, l in zip(up, reversed(lo))]
+        return (inner, up[0], up[1], outer), (outer, lo[0], lo[1], inner)
+
+    def _open_eye(self, p: QPainter, ex: float, ey: float, s: int, lx: float, ly: float,
+                  pose: Pose) -> None:
+        k = self.EYE_LOOK
+        rx, h = k["rx"], k["ry"]
+        smile = max(pose.happy, pose.purr)
+        ink = QPen(self.INK, 0.85, Qt.SolidLine, Qt.RoundCap)
+
+        def at(q: QPointF) -> QPointF:                  # eye-local -> face
+            return QPointF(ex + s * q.x(), ey + q.y())
+        if smile > 0.75 and not pose.asleep:
+            # beaming: eyes lifted into happy arches
+            p.setPen(ink)
+            p.setBrush(Qt.NoBrush)
+            arc = QPainterPath(at(QPointF(-0.85 * rx, 0.45 * h)))
+            arc.quadTo(at(QPointF(0.0, -0.75 * h)), at(QPointF(0.85 * rx, 0.45 * h)))
+            p.drawPath(arc)
+            p.setPen(Qt.NoPen)
+            return
+        # happy, the lower lid lifts while the eye stays wide open; heavy
+        # lids come only part way down (a young cat doesn't look weary)
+        # drowsy: one smooth movement from open to the shut crease, the lid
+        # a soft dome all the way and the lower lid lifting a touch (cozy)
+        drowsy = 0.0 if pose.asleep else min(1.0, 1.1 * pose.lids)
+        dome = 1.0 if drowsy >= pose.blink else 0.0
+        close = 1.0 if pose.asleep else max(pose.blink, drowsy)
+        lift = 0.55 * smile / 0.75 + 0.6 * drowsy
+        wide = 1.0 + 0.08 * pose.perk
+        (u0, u1, u2, u3), (l0, l1, l2, l3) = self._lid_curves(rx, h, close, lift, wide,
+                                                              k["round"], dome)
+        if close > 0.96:
+            # shut: just the lid's line, a soft, shallow downward curve (a
+            # peaceful sleepy crease)
+            p.setPen(QPen(QColor(*self.MOUTH, 230), 0.8, Qt.SolidLine, Qt.RoundCap))
+            p.setBrush(Qt.NoBrush)
+            shut = QPainterPath(at(l3))
+            shut.cubicTo(at(l2), at(l1), at(l0))
+            p.drawPath(shut)
+            p.setPen(Qt.NoPen)
+            return
+        opening = QPainterPath(at(u0))
+        opening.cubicTo(at(u1), at(u2), at(u3))
+        opening.cubicTo(at(l1), at(l2), at(l3))
+        opening.closeSubpath()
+        # a big, soft oval: the iris fills it (a little white shows only
+        # when she looks aside), its very top tucked under a soft lid
+        p.setPen(QPen(QColor(150, 136, 140, 90), 0.45))           # a soft rim, not a stark one
+        p.setBrush(QColor(*k["sclera"]))
+        p.drawPath(opening)
+        p.setPen(Qt.NoPen)
+        p.save()
+        p.setClipPath(opening, Qt.IntersectClip)
+        ri = k["iris"] * rx
+        lid_top = -h * wide                                  # the upper lid's crest (open)
+        cy = lid_top + (1.0 - 2.0 * k["lid_clip"]) * ri      # so the lid covers lid_clip
+        tx = k["travel"] * rx * max(-1.0, min(1.0, lx / 1.6))
+        ty = k["travel"] * h * max(-1.0, min(1.0, ly / 1.1))
+        ic = QPointF(ex + tx, ey + cy + ty)
+        # the lid's soft shadow on the white
+        shade = QLinearGradient(QPointF(ex, ey + lid_top), QPointF(ex, ey))
+        shade.setColorAt(0.0, QColor(120, 128, 160, 70))
+        shade.setColorAt(1.0, QColor(120, 128, 160, 0))
+        p.setBrush(QBrush(shade))
+        p.drawRect(QRectF(ex - rx - 1, ey + lid_top - 1, 2 * rx + 2, -lid_top + 1))
+        # the iris: deep sapphire to clear azure, top to bottom
+        grad = QLinearGradient(QPointF(ic.x(), ic.y() - ri), QPointF(ic.x(), ic.y() + ri))
+        grad.setColorAt(0.0, QColor(*k["iris_top"]))
+        grad.setColorAt(1.0, QColor(*k["iris_low"]))
+        p.setBrush(QBrush(grad))
+        p.drawEllipse(ic, ri, ri)
+        # a soft, deeper blue round the edge of the opening, so it sits
+        # nestled in the face rather than cut out of it
+        edge_soft = QRadialGradient(QPointF(ex, ey), max(rx, h) * 1.05)
+        edge_soft.setColorAt(0.0, QColor(30, 50, 120, 0))
+        edge_soft.setColorAt(0.72, QColor(30, 50, 120, 0))
+        edge_soft.setColorAt(1.0, QColor(30, 50, 120, 70))
+        p.setBrush(QBrush(edge_soft))
+        p.drawEllipse(QPointF(ex, ey), rx * 1.1, h * 1.1)
+        # the pupil: a soft, velvety vertical oval (curious: a little wider)
+        dil = 1.0 + 0.1 * pose.perk
+        rpy = k["pupil"] * ri * dil
+        rpx = k["pupil_aspect"] * rpy
+        pc = QPointF(ic.x(), ic.y() + 0.05 * ri)
+        velvet = QRadialGradient(QPointF(pc.x(), pc.y() + 0.2 * rpy), rpy)
+        velvet.setColorAt(0.0, QColor(*k["pupil_col"]))
+        velvet.setColorAt(0.75, QColor(*k["pupil_col"]))
+        velvet.setColorAt(1.0, QColor(*k["pupil_edge"]))
+        p.setBrush(QBrush(velvet))
+        p.drawEllipse(pc, rpx, rpy)
+        # the upper lid's shadow across the top of the iris (watery depth)
+        top = QLinearGradient(QPointF(ex, ey + lid_top), QPointF(ex, ey + lid_top + 0.9 * ri))
+        top.setColorAt(0.0, QColor(20, 28, 70, 95))
+        top.setColorAt(1.0, QColor(20, 28, 70, 0))
+        p.setBrush(QBrush(top))
+        p.drawRect(QRectF(ex - rx - 1, ey + lid_top - 1, 2 * rx + 2, 0.9 * ri + 1))
+        # catchlights, fixed to the light (they follow the iris only a
+        # little): a soft oval near the top-left, a tiny twinkle opposite
+        f = k["glint_follow"]
+        gc = QPointF(ex + f * tx, ey + cy + f * ty)
+        r1 = k["glint"] * ri * 0.72
+        c1 = QPointF(gc.x() - 0.3 * ri, gc.y() - 0.22 * ri)
+        soft = QRadialGradient(c1, r1)
+        soft.setColorAt(0.0, QColor(255, 255, 255, 250))
+        soft.setColorAt(0.65, QColor(255, 255, 255, 225))
+        soft.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.setBrush(QBrush(soft))
+        p.drawEllipse(c1, r1, r1 * 0.8)
+        p.setBrush(QColor(255, 255, 255, 225))
+        p.drawEllipse(QPointF(gc.x() + 0.38 * ri, gc.y() + 0.36 * ri), 0.11 * ri, 0.11 * ri)
+        p.restore()
+        # a soft, simple lid curve, fading out at both corners
+        lash = QColor(*k["lash"])
+        lash.setAlpha(int(150 * (1.0 - 0.6 * min(1.0, close * 1.6))))
+        line = QLinearGradient(at(QPointF(-rx, 0)), at(QPointF(rx, 0)))
+        clear = QColor(lash)
+        clear.setAlpha(0)
+        line.setColorAt(0.0, clear)
+        line.setColorAt(0.3, lash)
+        line.setColorAt(0.7, lash)
+        line.setColorAt(1.0, clear)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QBrush(line), 0.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        arch = QPainterPath(at(u0))
+        arch.cubicTo(at(u1), at(u2), at(u3))
+        p.drawPath(arch)
+        if close > 0.75:
+            # nearly shut: the lid's edge warms into the shut eye's soft line
+            c = QColor(*self.MOUTH)
+            c.setAlpha(int(230 * min(1.0, (close - 0.75) / 0.21) ** 1.5))
+            p.setPen(QPen(c, 0.75, Qt.SolidLine, Qt.RoundCap))
+            edge = QPainterPath(at(u0))
+            edge.cubicTo(at(u1), at(u2), at(u3))
+            p.drawPath(edge)
+        p.setPen(Qt.NoPen)
 
     def walking(self, pose: Pose) -> bool:
         return bool(pose.walk) and pose.carried < 0.5 and not pose.asleep
 
     SIDE_ACTS = ("bow", "crouch", "air", "land")
 
+    # the flop: a lean from the sit, then (side-on) a heavy sideways
+    # collapse onto the floor, a limp lie, and back up to the sit
+    FLOP_SIDE = (0.1, 0.86)
+
+    def flopped(self, pose: Pose) -> bool:
+        a, b = self.FLOP_SIDE
+        return (pose.act == "flop" and a <= pose.act_p < b and pose.carried < 0.5
+                and not pose.nap)
+
     def side_on(self, pose: Pose) -> bool:
-        return (self.walking(pose) or pose.act in self.SIDE_ACTS) and not pose.asleep
+        return (self.walking(pose) or pose.act in self.SIDE_ACTS
+                or self.flopped(pose)) and not pose.asleep
 
     # -- easing helpers -------------------------------------------------------
     @staticmethod
@@ -290,13 +510,26 @@ class LunaSkin(Skin):
         breath = (0.55 * math.sin(2 * math.pi * now / 3.5) if pose.asleep
                   else 0.35 * math.sin(now * 1.9) * live)
         loaf = self._eased("loaf", 1.0 if pose.asleep else 0.0, now, 0.35)
+        if act == "flop" and not pose.asleep:
+            loaf = 0.0          # the flop falls from the sit (low, it would leave the frame)
+        loaf *= 1.0 - min(1.0, pose.carried)     # picked up, she hangs long, not curled
         rig = dict(rot=0.0, pivot=(0.0, 21.0), tx=0.0, ty=0.0, sx=1.0, sy=1.0,
                    body=(0.0, 10.0 + 3.5 * loaf, 13.2 + 1.5 * pose.spread + 2.0 * loaf,
                          10.6 + breath - 2.6 * loaf),
                    paws=[[-4.8, 19.4 + 1.0 * loaf, 0.0], [4.8, 19.4 + 1.0 * loaf, 0.0]],
                    hide_paws=loaf, raised=None, head=[0.0, 5.5 * loaf, 0.0, 1.0 - 0.03 * loaf],
-                   face={}, jitter=0.0, breath=breath, loaf=loaf, tail=None)
+                   face={}, jitter=0.0, breath=breath, loaf=loaf, tail=None,
+                   tail_rest=None, tail_over=False, tail_at=None, beans=0.0)
+        # the other ways she sleeps, eased in and out with the loaf; woken
+        # into a move (or picked up), she starts it from the plain sit
+        nap = pose.nap if loaf > 0.01 and (pose.asleep or (not act and pose.carried < 0.05)) \
+            else ""
+        if nap == "curl":
+            self._curl(rig, loaf)
+        elif nap == "sprawl":
+            self._sprawl(rig, loaf, now)
         if pose.asleep:
+            self._dream(rig, now)
             return rig
         if act == "yawn":
             o = self._ramp(p, 0.06, 0.32) * (1 - self._ramp(p, 0.66, 0.82))
@@ -325,6 +558,18 @@ class LunaSkin(Skin):
             rig["face"] = dict(tongue=licks * up, blink=1.0 if up > 0.5 else pose.blink,
                                ear_flat=0.45 * wash * max(0.0, math.sin(th + 2.4)),
                                look_x=0.0, look_y=0.0)
+        elif act == "chest":
+            # head down into the bib, licking it in little nods, eyes shut;
+            # the fur ruffles with each stroke
+            w = self._ramp(p, 0.0, 0.15) * (1 - self._ramp(p, 0.85, 1.0))
+            nod = max(0.0, math.sin(2 * math.pi * 6.0 * p)) * self._ramp(p, 0.12, 0.2)
+            rig["head"][1] += (2.8 + 1.2 * nod) * w
+            rig["head"][2] = (-6.0 + 2.5 * nod) * w
+            rig["head"][3] = 1.0 - 0.05 * w
+            rig["jitter"] = 0.45 * nod * w
+            rig["face"] = dict(blink=1.0 if w > 0.4 else pose.blink, tongue=nod * w,
+                               head_x=-0.3 * w, head_y=(0.8 + 0.2 * nod) * w,
+                               ear_flat=0.25 * w, look_x=0.0, look_y=0.0)
         elif act in ("knead", "purr"):
             w = self._ramp(p, 0.0, 0.1) * (1 - self._ramp(p, 0.9, 1.0))
             kn = w if act == "knead" else 0.0
@@ -333,41 +578,110 @@ class LunaSkin(Skin):
                 lift = 3.2 * kn * max(0.0, math.sin(2 * math.pi * 1.6 * now + ph))
                 rig["paws"][i][1] -= lift
                 rig["paws"][i][2] = 1.0 if lift < 0.4 * kn + 0.05 and kn > 0.1 else -0.6 * kn
-            rig["rot"] = 2.6 * kn * beat
-            rig["head"][2] = -1.6 * kn * beat
+            rig["rot"] = 1.6 * kn * beat
+            rig["head"][2] = -0.8 * kn * beat
             rig["jitter"] = 0.18 * w
             # content: eyes squeezed into happy arcs, with a slow blink
             # open now and then (a cat's "I love you")
             slow = self._bump(p, 0.42, 0.62)
-            rig["face"] = dict(happy=1.0 if w > 0.3 and slow < 0.5 else 0.0,
-                               lids=0.4 * w * slow)
+            rig["face"] = dict(happy=w * (1.0 - slow), lids=0.4 * w * slow)
         elif act == "flop":
-            fall = self._ramp(p, 0.04, 0.26) ** 1.6
-            up = self._ramp(p, 0.8, 1.0)
-            k = fall * (1 - up)
-            bounce = self._bump(p, 0.24, 0.38)
+            # either side of the side-on lie: leaning over into it, and
+            # settling back from it; (from a nap, the old roll-over)
+            a_, b_ = self.FLOP_SIDE
+            if pose.nap or pose.carried >= 0.5:
+                k = self._ramp(p, 0.04, 0.26) * (1 - self._ramp(p, 0.8, 1.0))
+            else:
+                k = self._ramp(p, 0.0, a_) if p < a_ else 1.0 - self._ramp(p, b_, 1.0)
+                k *= 0.25
             f = self.FLOP
             rig["rot"] = f["rot"] * k
             rig["pivot"] = (f["px"], 21.0)
             rig["tx"] = f["tx"] * k
             rig["ty"] = f["ty"] * k
-            rig["sx"] = 1.0 + 0.08 * bounce - (1 - f["sc"]) * k
-            rig["sy"] = 1.0 - 0.1 * bounce - (1.04 - f["sc"]) * k
+            rig["sx"] = 1.0 - (1 - f["sc"]) * k
+            rig["sy"] = 1.0 - (1.04 - f["sc"]) * k
             rig["head"][2] = f["head"] * k               # face turned back toward us
             rig["head"][0] = -1.5 * k
-            dangle = 1.6 * k * math.sin(now * 2.2)
-            rig["paws"][1][0] += 1.0 * k + dangle * 0.3
-            rig["paws"][1][1] -= 2.0 * k - dangle
-            rig["face"] = dict(lids=0.55 * self._ramp(p, 0.35, 0.5) * (1 - up),
-                               happy=0.0)
+            rig["face"] = dict(happy=min(1.0, 2.0 * k), lids=0.0)
             rig["tail"] = None
         return rig
+
+    # a crescent: curled up low and round, head tucked down, the tail
+    # wrapped round so its tip covers her nose
+    CURL_TAIL = (1.3, 2.9, 3.45, 3.75)
+
+    def _curl(self, rig: dict, k: float) -> None:
+        bx, by, brx, bry = rig["body"]
+        rig["body"] = (bx - 0.6 * k, by + 0.8 * k, brx + 1.0 * k, bry - 0.6 * k)
+        h = rig["head"]
+        rig["head"] = [h[0] - 1.5 * k, h[1] + 4.5 * k, h[2] - 18.0 * k, h[3] - 0.04 * k]
+        rig["paws"] = [[-9.5, 20.2, 0.0]]         # one mitten tip peeking out
+        if k > 0.5:
+            rig["tail_rest"] = self.CURL_TAIL
+            rig["tail_over"] = True
+
+    # belly-up: rolled onto her back, front paws curled to her chest, back
+    # paws up, toe beans to the sky, the head tipped back
+    # (her body is drawn turned a quarter, so here +x is up and +y is to
+    # the right: the body is laid long, head end to hind end)
+    SPRAWL = dict(rot=-90.0, px=-2.0, tx=10.5, ty=-6.5, head=25.0, sc=0.84,
+                  body=(0.0, 12.5, 8.8, 13.0), tail_at=(1.0, 22.0))
+    SPRAWL_PAWS = ((9.5, 6.5, -0.6), (10.5, 11.0, -0.6), (10.5, 18.5, 0.2), (8.5, 22.5, 0.2))
+    SPRAWL_TAIL = (0.9, 2.2, 2.9, 3.1)
+
+    def _sprawl(self, rig: dict, k: float, now: float) -> None:
+        f = self.SPRAWL
+        # she tucks in small as she rolls over, so the roll never swings
+        # her head out past the sprite's edge
+        tuck = 0.16 * math.sin(math.pi * k)
+        rig["rot"] = f["rot"] * k
+        rig["pivot"] = (f["px"], 21.0)
+        rig["tx"], rig["ty"] = f["tx"] * k, f["ty"] * k
+        rig["sx"] = rig["sy"] = 1.0 - (1.0 - f["sc"]) * k - tuck
+        bx, by, brx, bry = rig["body"]
+        fb = f["body"]
+        rig["body"] = (bx + (fb[0] - bx) * k, by + (fb[1] - by) * k,
+                       brx + (fb[2] - brx) * k, bry + (fb[3] - bry) * k + rig["breath"])
+        rig["head"][1] -= 4.0 * k
+        rig["head"][2] = f["head"] * k
+        rig["paws"] = [[4.8 + (x - 4.8) * k, 19.4 + (y - 19.4) * k, s * k]
+                       for x, y, s in self.SPRAWL_PAWS]
+        rig["hide_paws"] = 0.0
+        rig["beans"] = k
+        if k > 0.5:
+            rig["tail_rest"] = self.SPRAWL_TAIL
+            rig["tail_at"] = f["tail_at"]
+
+    # Little twitches in her sleep, every few seconds: a whisker, the toe
+    # beans, or an ear. Seen only while she dreams (the frames keep coming
+    # for a while after she dozes off), so they cost nothing later.
+    DREAM_S = 4.6
+
+    def _dream(self, rig: dict, now: float) -> None:
+        n = math.floor(now / self.DREAM_S)
+        at = n * self.DREAM_S + 0.8 + 2.6 * ((n * 0.618) % 1.0)
+        k = self._bump(now, at, at + 0.6)
+        if k <= 0.0:
+            return
+        flick = k * math.sin((now - at) * 26.0)
+        which = n % 3
+        if which == 0:
+            rig["face"]["whisker"] = flick
+        elif which == 1:
+            for paw in rig["paws"]:
+                paw[2] += 0.9 * flick
+        else:
+            rig["face"]["twitch"] = 0.55 * k      # a small flick: she's asleep
+
+    dangle = 1.0          # how far a prop's loose end can hang (lying down: less)
 
     def draw(self, p: QPainter, pose: Pose) -> None:
         light, glow, now = pose.light, pose.glow, pose.now
         asleep = pose.asleep
         p.setPen(Qt.NoPen)
         self._head_rel = None
+        self.dangle = 1.0
         if self.side_on(pose):
             self._draw_side(p, pose)
             return
@@ -388,7 +702,7 @@ class LunaSkin(Skin):
         fur = QRadialGradient(QPointF(-3, 2), 24)
         fur.setColorAt(0.0, self.CREAM)
         fur.setColorAt(1.0, self.CREAM_LO)
-        outline = QPen(self.LINE, 0.8)
+        outline = QPen(self.LINE, 0.7)
         carried, swing = pose.carried, pose.swing
         breath, loaf = rig["breath"], rig["loaf"]
 
@@ -400,7 +714,18 @@ class LunaSkin(Skin):
         p.translate(-px, -py)
 
         tail_pose = pose.but(asleep=True) if rig["tail"] == "drape" else pose
-        self._draw_tail(p, tail_pose)
+        if rig["tail_at"] is not None:
+            # from her hind end, lying along the floor (not turned with her)
+            p.save()
+            p.translate(*rig["tail_at"])
+            p.rotate(-rig["rot"])
+            p.scale(-1, 1)
+            p.translate(-8.5, -14.5)
+            self._draw_tail(p, tail_pose, rest=rig["tail_rest"])
+            self._draw_tail_front(p, tail_pose)
+            p.restore()
+        else:
+            self._draw_tail(p, tail_pose, rest=rig["tail_rest"])
 
         # body: heavy and plush, low and soft; held up, she goes limp and long
         stretch = 2.4 * carried
@@ -416,29 +741,76 @@ class LunaSkin(Skin):
         under.setColorAt(1.0, QColor(150, 140, 160, 0))
         p.setBrush(under)
         p.drawEllipse(QPointF(0, 16 + stretch * 0.4), 11.5, 5.2)
-        # white chest ruff (the bib), with a warm cream highlight; it
-        # trembles a little while she purrs
-        jx = rig["jitter"] * math.sin(now * 157.0)
-        jy = rig["jitter"] * math.sin(now * 131.0 + 1.0)
-        low = 18 + breath + stretch - 3.0 * loaf
-        ruff = QPainterPath(QPointF(-7 + jx, 3.5))
-        ruff.cubicTo(QPointF(-6.5 + jx, 12 - loaf), QPointF(-2.5 + jx, low + 0.5 + jy),
-                     QPointF(jx, low + jy))
-        ruff.cubicTo(QPointF(2.5 + jx, low + 0.5 + jy), QPointF(6.5 + jx, 12 - loaf),
-                     QPointF(7 + jx, 3.5))
+        # sitting up: hind paws peeking out at her sides under round
+        # haunches, and two front legs coming down from under the ruff
+        legs = rig["rot"] == 0.0 and carried < 0.05 and loaf < 0.3
+        if legs:
+            for sx in (-1, 1):
+                self._mitten(p, outline, QPointF(10.0 * sx, 20.2), 0.8, -0.3)
+                p.setPen(QPen(QColor(self.LINE.red(), self.LINE.green(), self.LINE.blue(), 90),
+                              0.6, Qt.SolidLine, Qt.RoundCap))
+                p.setBrush(Qt.NoBrush)
+                hip = QPainterPath(QPointF(12.0 * sx, 11.5))
+                hip.cubicTo(QPointF(9.0 * sx, 12.5), QPointF(7.6 * sx, 16.0), QPointF(8.2 * sx, 19.4))
+                p.drawPath(hip)
+            p.setPen(outline)
+            p.setBrush(fur)
+            for x, y, _sp in rig["paws"]:
+                sx = 1.0 if x > 0 else -1.0
+                leg = QPainterPath(QPointF(x - 2.6 * sx, 8.0))
+                leg.cubicTo(QPointF(x - 2.9 * sx, 12.0), QPointF(x - 3.1 * sx, 15.5),
+                            QPointF(x - 3.0 * sx, y))
+                leg.lineTo(QPointF(x + 2.6 * sx, y))
+                leg.cubicTo(QPointF(x + 2.8 * sx, 15.0), QPointF(x + 2.5 * sx, 11.0),
+                            QPointF(x + 2.2 * sx, 7.0))
+                leg.closeSubpath()
+                p.drawPath(leg)
+            p.setPen(Qt.NoPen)
+        # the chest ruff: a full, fluffy cream-white bib of pointed fur
+        # tufts that drapes down the chest and flounces out round the neck,
+        # breaking up the join of head and body. It trembles a little while
+        # she purrs.
+        jx = 0.6 * rig["jitter"] * math.sin(2 * math.pi * 2.2 * now)
+        jy = rig["jitter"] * math.sin(2 * math.pi * 3.1 * now + 1.0)
+        low = 15.5 + breath + stretch - 2.0 * loaf
+        k_ = 1.0 - 0.4 * loaf
+        side = [(8.0, 3.2), (9.6, 6.4), (8.2, 7.0), (9.0, 9.6), (7.0, 10.2), (7.0, 12.6),
+                (5.2, 12.6)]
+        bottom = [(4.2, low - 0.6), (3.0, low - 1.5), (1.5, low), (0.0, low - 1.2)]
+        right = [(x * k_, y if y < 10 else y - (1.0 - k_) * 3.0) for x, y in side] + bottom
+        outline_pts = right + [(-x, y) for x, y in reversed(right[:-1])]
+        ruff = QPainterPath(QPointF(jx, 2.0 + jy))
+        ruff.lineTo(QPointF(outline_pts[0][0] + jx, outline_pts[0][1] + jy))
+        for i in range(1, len(outline_pts)):
+            x0, y0 = outline_pts[i - 1]
+            x1, y1 = outline_pts[i]
+            mx, my = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+            dx, dy = x1 - x0, y1 - y0
+            dl = math.hypot(dx, dy) or 1.0
+            bx_, by_ = dy / dl, -dx / dl                       # bow the lock outward
+            if bx_ * mx + by_ * (my - 8.0) < 0:
+                bx_, by_ = -bx_, -by_
+            ruff.quadTo(QPointF(mx + 0.45 * bx_ + jx, my + 0.45 * by_ + 0.25 + jy),
+                        QPointF(x1 + jx, y1 + jy))
+        ruff.lineTo(QPointF(jx, 2.0 + jy))
         ruff.closeSubpath()
-        bib = QRadialGradient(QPointF(-1.0, 8.0), 9)
-        bib.setColorAt(0.0, QColor(255, 252, 240))
-        bib.setColorAt(1.0, QColor(246, 240, 232))
+        bib = QRadialGradient(QPointF(-1.0, 7.0), 10)
+        bib.setColorAt(0.0, QColor(255, 253, 246))
+        bib.setColorAt(1.0, QColor(244, 238, 230))
+        p.setPen(QPen(QColor(190, 176, 168, 150), 0.45, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.setBrush(bib)
         p.drawPath(ruff)
-        # a few fur tufts at the bottom of the bib
-        p.setBrush(QColor(250, 246, 238))
-        for k in (-1, 0, 1):
-            tuft = QPainterPath(QPointF(-1.6 + 2.6 * k + jx, low - 1.5 + jy))
-            tuft.quadTo(QPointF(-0.2 + 2.6 * k + jx, low + 1.8 + jy),
-                        QPointF(1.0 + 2.6 * k + jx, low - 1.5 + jy))
-            p.drawPath(tuft)
+        # soft V-shaped locks of fur down the chest
+        p.setPen(QPen(QColor(206, 192, 184, 120), 0.4, Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        for x0, y0 in ((-4.4, 8.8), (0.0, 10.4), (4.4, 8.8), (-2.2, 12.6), (2.2, 12.6)):
+            if y0 + 1.6 > low - 0.5:
+                continue
+            v = QPainterPath(QPointF(x0 - 0.9 + jx, y0 + jy))
+            v.quadTo(QPointF(x0 - 0.3 + jx, y0 + 1.1 + jy), QPointF(x0 + jx, y0 + 1.7 + jy))
+            v.quadTo(QPointF(x0 + 0.3 + jx, y0 + 1.1 + jy), QPointF(x0 + 0.9 + jx, y0 + jy))
+            p.drawPath(v)
+        p.setPen(Qt.NoPen)
 
         # white mittens: broad cushioned paws with toe tufts. Held up they
         # dangle and swing, lagging the body a little; in a loaf they're
@@ -451,17 +823,18 @@ class LunaSkin(Skin):
                                                  17.5 + 3.0 * carried), carried)
             paws = [(-3.4 + lag + 0.5 * math.sin(now * 5.0 + 0.6), 16.0 + 2.5 * carried, 0.0),
                     (3.4 + lag + 0.5 * math.sin(now * 5.0), 16.0 + 2.2 * carried, 0.0)]
-        self._draw_tail_front(p, tail_pose)          # curled round in front
+        if not rig["tail_over"] and rig["tail_at"] is None:
+            self._draw_tail_front(p, tail_pose)      # curled round in front
         tuck = rig["hide_paws"]
         for x, y, spread in paws:
             if tuck > 0.5:
                 p.save()
                 p.translate(x * 0.8, y)
                 p.scale(0.8, 0.6)
-                self._mitten(p, outline, QPointF(0, 0), 0.6)
+                self._mitten(p, outline, QPointF(0, 0), 0.6, spread)
                 p.restore()
             else:
-                self._mitten(p, outline, QPointF(x, y), 1.0, spread)
+                self._mitten(p, outline, QPointF(x, y), 1.0, spread, beans=rig["beans"])
         # the head settles after the body: it lags the swing the other way
         hdx, hdy, hrot, hsc = rig["head"]
         face = pose.but(**rig["face"]) if rig["face"] else pose
@@ -475,19 +848,51 @@ class LunaSkin(Skin):
         self._head_rel = p.transform() * self._base_xf.inverted()[0]
         self._draw_head(p, face, outline, fur)
         p.restore()
+        if rig["tail_over"]:                      # the tip over her nose
+            self._draw_tail_front(p, tail_pose)
         # a paw raised to the face (grooming) goes over it
         if rig["raised"] is not None:
             sx_, sy_, fx, fy, up = rig["raised"]
-            leg = QPainterPath(QPointF(sx_, sy_))
-            leg.quadTo(QPointF((sx_ + fx) / 2 + 2.5 * up, (sy_ + fy) / 2 + 1.0), QPointF(fx, fy))
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(self.LINE, 6.0, Qt.SolidLine, Qt.RoundCap))
-            p.drawPath(leg)
-            p.setPen(QPen(QColor(250, 246, 240), 4.6, Qt.SolidLine, Qt.RoundCap))
-            p.drawPath(leg)
-            p.setPen(Qt.NoPen)
+            self._limb(p, QPointF(sx_, sy_), QPointF(fx, fy), bend=2.0 * up,
+                       w0=3.3, w1=2.5, near=True)
             self._mitten(p, outline, QPointF(fx, fy), 1.0, -0.6 * up)
         p.restore()
+
+    @staticmethod
+    def _head_shape(cx: float, cy: float, lag: float) -> QPainterPath:
+        """Her head's outline: a rounded crown, jowls a little wider than
+        the crown, and soft fur tufts flouncing out at the lower cheeks.
+        ``lag`` (the ears' lag behind a turn) bunches the tufts on the
+        side she turns toward and draws them out on the trailing side."""
+        n = 40
+        pts = []
+        for i in range(n):
+            th = 2 * math.pi * i / n - math.pi / 2               # from the top, clockwise
+            c, sn = math.cos(th), math.sin(th)
+            low = max(0.0, sn)
+            rx = 12.2 + 1.0 * low * (1.0 - 0.6 * low)            # fuller jowls
+            ry = 10.4 - 0.5 * low
+            pts.append(QPointF(cx + rx * c, cy + ry * sn))
+        tufts = {6: 0.8, 8: 1.0, 10: 0.85, 12: 0.55}             # right cheek (index: size)
+        tufts.update({n - k: v for k, v in list(tufts.items())})  # and the left
+
+        def mid(a: QPointF, b: QPointF) -> QPointF:
+            return QPointF(0.5 * (a.x() + b.x()), 0.5 * (a.y() + b.y()))
+        path = QPainterPath(mid(pts[-1], pts[0]))
+        for i in range(n):
+            q, nxt = pts[i], pts[(i + 1) % n]
+            if i in tufts:
+                side = 1.0 if q.x() > cx else -1.0
+                k = tufts[i] * (1.0 - 0.35 * lag * side)       # compress / stretch on a turn
+                ox, oy = q.x() - cx, (q.y() - cy) * 1.15
+                d = math.hypot(ox, oy) or 1.0
+                ox, oy = ox / d, oy / d + 0.55                    # out, and down a little
+                tip = QPointF(q.x() + 1.3 * k * ox, q.y() + 1.3 * k * oy)
+                path.quadTo(tip, mid(q, nxt))
+            else:
+                path.quadTo(q, mid(q, nxt))
+        path.closeSubpath()
+        return path
 
     def _draw_head(self, p: QPainter, pose: Pose, outline: QPen, fur) -> None:
         """Ears, the round bicolor face, collar and moon charm, eyes, nose,
@@ -500,7 +905,11 @@ class LunaSkin(Skin):
         # forward, the far one back, and their tips trail the head.
         # yaw: up to about 35 degrees each way; pitch: up a little more
         # than down (the chin tucks)
-        hx = 2.6 * pose.head_x
+        # three-quarter view (side-on poses, facing +x): the muzzle, nose
+        # and blaze shift toward +x, the far eye narrows near the face's
+        # edge, the ears sit back, the far one narrower
+        tq = pose.three_q
+        hx = 3.8 * pose.head_x * (1.0 - tq)       # (a look aside turns the face well round)
         hy = (1.9 if pose.head_y < 0 else 1.5) * pose.head_y
         trail = 1.6 * (pose.ear_x - pose.head_x)
         # ears: seal points with pink insides (they twitch when happy)
@@ -510,8 +919,13 @@ class LunaSkin(Skin):
         for s in (-1, 1):
             tw = (twitch if s > 0 else flick) + droop - 1.4 * pose.perk
             p.save()
-            p.translate(hx * (0.3 if s * hx > 0 else -0.2) + 0.4 * hx, 0.4 * hy)
-            fl = pose.ear_flat
+            p.translate(hx * (0.3 if s * hx > 0 else -0.2) + 0.4 * hx
+                        - (1.6 if s < 0 else 2.4) * tq, 0.4 * hy)
+            if s > 0 and tq > 0.0:                   # the far ear: narrower
+                p.translate(11.0, 0)
+                p.scale(1.0 - 0.22 * tq, 1.0)
+                p.translate(-11.0, 0)
+            fl = max(pose.ear_flat, 0.3 * pose.lids)     # drowsy: the ears relax
             tw += 5.0 * fl
             ear = QPainterPath(QPointF(3.5 * s, -10.5))
             ear.quadTo(QPointF(8.5 * s + trail * 0.5 + 2.5 * s * fl, -19 + tw),
@@ -529,49 +943,126 @@ class LunaSkin(Skin):
             inner.closeSubpath()
             p.setBrush(QColor(255, 182, 196, 170))
             p.drawPath(inner)
+            # soft cream tufts inside the ear
+            p.setPen(QPen(QColor(255, 250, 242, 150), 0.35, Qt.SolidLine, Qt.RoundCap))
+            p.setBrush(Qt.NoBrush)
+            for bx, by, ex_, ey_ in ((5.8, -9.4, 7.4, -13.4), (6.9, -9.0, 8.6, -12.9),
+                                     (8.2, -8.6, 9.5, -11.6)):
+                tuft = QPainterPath(QPointF(bx * s, by))
+                tuft.quadTo(QPointF((bx + 0.1) * s, 0.5 * (by + ey_)),
+                            QPointF(ex_ * s + 0.3 * s * fl, ey_ + 0.4 * tw))
+                p.drawPath(tuft)
+            p.setPen(Qt.NoPen)
             p.restore()
 
-        # head: round and fluffy, cheek tufts
-        p.setPen(outline)
-        p.setBrush(fur)
-        p.drawEllipse(QPointF(0.4 * hx, -4 + 0.4 * hy), 12.2, 10.4)
+        # her collar goes round her neck: drawn before the head, so the chin
+        # and jowls tuck over it and only its lower edge shows (no line
+        # floating across the chest)
+        cxo = 0.4 * hx + 1.2 * tq
         p.save()
-        p.translate(0.85 * hx, 0.85 * hy)
-        # bicolor face: a seal-point mask over the eyes, split by a white
-        # upside-down V that opens onto a white muzzle
-        p.setPen(Qt.NoPen)
-        mask = QRadialGradient(QPointF(0, -6.5), 11)
-        m0 = QColor(self.POINT)
-        m0.setAlpha(200)
-        m1 = QColor(self.POINT)
-        m1.setAlpha(0)
-        mask.setColorAt(0.0, m0)
-        mask.setColorAt(0.6, QColor(self.POINT.red(), self.POINT.green(),
-                                    self.POINT.blue(), 150))
-        mask.setColorAt(1.0, m1)
-        p.setBrush(mask)
-        p.drawEllipse(QPointF(0, -6.2), 10.6, 6.4)
-        p.setBrush(QColor(255, 253, 248))
-        vee = QPainterPath(QPointF(0, -11.5))
-        vee.cubicTo(QPointF(1.2, -6), QPointF(6.5, -2), QPointF(7.5, 2.5))
-        vee.quadTo(QPointF(0, 6.5), QPointF(-7.5, 2.5))
-        vee.cubicTo(QPointF(-6.5, -2), QPointF(-1.2, -6), QPointF(0, -11.5))
-        p.drawPath(vee)
+        p.translate(cxo, 0.4 * hy)
+        band = QPainterPath(QPointF(-9.0, 2.4))
+        band.quadTo(QPointF(0, 9.6), QPointF(9.0 - 3.2 * tq, 2.4 - 0.4 * tq))
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(150, 70, 96, 90), 2.6, Qt.SolidLine, Qt.FlatCap))
+        p.drawPath(band.translated(0, 0.4))                      # its soft shadow
+        p.setPen(QPen(QColor(236, 120, 150), 2.0, Qt.SolidLine, Qt.FlatCap))
+        p.drawPath(band)
+        p.setPen(QPen(QColor(255, 196, 212, 170), 0.4, Qt.SolidLine, Qt.FlatCap))
+        p.drawPath(band.translated(0, -0.55))                    # a sheen along it
+        # ...and the ruff fluffs up over its ends, so it goes round behind
+        p.setPen(QPen(QColor(190, 176, 168, 150), 0.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(QColor(255, 252, 244))
+        for s in (-1, 1):
+            if s > 0 and tq > 0.5:
+                continue                     # three-quarter: the far end is out of sight
+            ex = 8.2 * s - (1.0 * tq if s > 0 else 0.0)
+            lock = QPainterPath(QPointF(ex - 1.6 * s, 1.4))
+            lock.quadTo(QPointF(ex + 0.4 * s, 2.0), QPointF(ex + 1.5 * s, 2.6))
+            lock.quadTo(QPointF(ex + 0.2 * s, 3.1), QPointF(ex + 1.0 * s, 4.6))
+            lock.quadTo(QPointF(ex - 0.6 * s, 4.2), QPointF(ex - 1.3 * s, 5.0))
+            lock.quadTo(QPointF(ex - 1.5 * s, 3.4), QPointF(ex - 1.6 * s, 1.4))
+            p.drawPath(lock)
+        p.setBrush(Qt.NoBrush)
         p.restore()
 
-        # the moon charm on her collar, glowing in the Light colour
-        p.setPen(QPen(QColor(236, 120, 150, 200), 1.2))
+        # head: soft, not a circle -- a rounded crown, fuller jowls and fur
+        # tufts flouncing out at the lower cheeks
+        p.setPen(outline)
+        p.setBrush(fur)
+        p.drawPath(self._head_shape(0.4 * hx, -4 + 0.4 * hy, pose.head_x - pose.ear_x))
+        p.save()
+        p.translate(0.85 * hx + 2.6 * tq, 0.85 * hy)
+        # bicolor face: soft blue-grey taupe over the crown and round each
+        # eye, reaching up to the ears, opened by a white inverted-V blaze
+        # from the forehead down between the eyes onto a white muzzle and
+        # cheeks. Its edge blends inward, with a few soft fur flecks.
+        head = self._head_shape(-0.45 * hx - 2.6 * tq, -4 - 0.45 * hy, 0.0)   # (in the mask's frame)
+        p.setClipPath(head, Qt.IntersectClip)
+        p.setPen(Qt.NoPen)
+        pt = (self.POINT.red(), self.POINT.green(), self.POINT.blue())
+        crown = QLinearGradient(QPointF(0, -14.5), QPointF(0, -4.0))
+        crown.setColorAt(0.0, QColor(*pt, 150))
+        crown.setColorAt(1.0, QColor(*pt, 0))
+        p.setBrush(crown)
+        p.drawRect(QRectF(-15, -16, 30, 12))
+        for s in (-1, 1):
+            patch = QRadialGradient(QPointF(5.4 * s, -5.4), 6.8)
+            patch.setColorAt(0.0, QColor(*pt, 180))
+            patch.setColorAt(0.55, QColor(*pt, 145))
+            patch.setColorAt(1.0, QColor(*pt, 0))
+            p.setBrush(patch)
+            p.drawEllipse(QPointF(5.4 * s, -5.4), 6.8, 6.2)
+        blaze = QPainterPath(QPointF(-0.7, -11.6))
+        blaze.quadTo(QPointF(0, -12.4), QPointF(0.7, -11.6))
+        blaze.cubicTo(QPointF(1.3, -8.2), QPointF(1.9, -5.4), QPointF(3.2, -1.8))
+        blaze.cubicTo(QPointF(5.4, 0.0), QPointF(8.6, 0.8), QPointF(9.8, 3.4))
+        blaze.quadTo(QPointF(0, 9.5), QPointF(-9.8, 3.4))
+        blaze.cubicTo(QPointF(-8.6, 0.8), QPointF(-5.4, 0.0), QPointF(-3.2, -1.8))
+        blaze.cubicTo(QPointF(-1.9, -5.4), QPointF(-1.3, -8.2), QPointF(-0.7, -11.6))
+        white = (255, 253, 248)
+        p.setBrush(QColor(*white))
+        p.drawPath(blaze)
+        # the transition stays inside the white: the fur's colour fades in
+        # toward the edge (nothing white spills outward) ...
+        p.save()
+        p.setClipPath(blaze, Qt.IntersectClip)
         p.setBrush(Qt.NoBrush)
-        p.drawArc(-7, 2, 14, 6, 200 * 16, 140 * 16)
+        for i in range(12):
+            p.setPen(QPen(QColor(*pt, 12), 3.0 - 0.24 * i, Qt.SolidLine, Qt.RoundCap,
+                          Qt.RoundJoin))
+            p.drawPath(blaze)
+        p.restore()
+        # ... and tiny soft flecks of white fur reach across it
+        p.setPen(QPen(QColor(*white, 70), 0.3, Qt.SolidLine, Qt.RoundCap))
+        for i, t in enumerate((0.07, 0.13, 0.2, 0.26, 0.33, 0.67, 0.74, 0.8, 0.87, 0.93)):
+            q = blaze.pointAtPercent(t)
+            sx = 1.0 if q.x() > 0 else -1.0
+            ln = 0.45 + 0.15 * (i % 3)
+            # fur on the forehead grows up and out
+            p.drawLine(QPointF(q.x() - 0.2 * sx, q.y() + 0.1),
+                       QPointF(q.x() + 0.8 * ln * sx, q.y() - 0.6 * ln))
+        p.setPen(Qt.NoPen)
+        p.restore()
+
+        # a little bell hanging from her collar, glowing in the Light colour
+        p.save()
+        p.translate(cxo, 0.4 * hy - 0.3)
         p.setPen(Qt.NoPen)
         charm = QColor(light).lighter(110)
         charm.setAlpha(int(min(255, 200 + 50 * (glow - 0.5))))
         p.setPen(QPen(QColor(200, 160, 90, 220), 0.7))
         p.setBrush(charm)
-        p.drawEllipse(QPointF(0, 8.4), 2.6, 2.6)
+        p.drawEllipse(QPointF(0, 8.6), 2.3, 2.2)
+        p.setPen(QPen(QColor(150, 112, 62, 200), 0.45, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(-1.7, 8.9), QPointF(1.7, 8.9))     # the bell's band
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(255, 253, 248))
-        p.drawEllipse(QPointF(1.1, 7.8), 2.1, 2.1)          # bite: a crescent
+        p.setBrush(QColor(120, 86, 50, 210))
+        p.drawEllipse(QPointF(0, 9.9), 0.5, 0.35)            # its slot
+        p.setBrush(QColor(255, 255, 255, 200))
+        p.drawEllipse(QPointF(-0.8, 7.7), 0.7, 0.45)         # a shine
+        p.restore()
+        p.setPen(Qt.NoPen)
 
         # eyes: the sockets sit still in the face; the iris and pupil move
         # inside them (clamped to an ellipse, clipped to the socket) and the
@@ -584,13 +1075,27 @@ class LunaSkin(Skin):
         p.translate(0.85 * hx, 0.85 * hy)
         ink = QPen(self.INK, 1.1, Qt.SolidLine, Qt.RoundCap)
         for s in (-1, 1):
-            ex, ey = 4.6 * s, -4.6
+            ex, ey = self.eye_dx * s, self.eye_y
             # turned away, the far eye foreshortens: narrower, nearer the middle
-            far = max(0.0, -s * pose.head_x)
+            far = max(0.0, -s * pose.head_x) * (1.0 - tq)
             p.save()
-            p.translate(ex + 0.9 * s * -far, ey)
-            p.scale(1.0 - 0.2 * far, 1.0)
+            p.translate(ex + 1.3 * s * -far, ey)
+            p.scale(1.0 - 0.34 * far, 1.0)
             p.translate(-ex, -ey)
+            if tq > 0.0:
+                # three-quarters: both eyes come round toward +x; the far
+                # one (+x) narrows, toward the edge of her face
+                p.translate((2.2 if s < 0 else 2.6) * tq, 0)
+                if s > 0:
+                    p.translate(ex, ey)
+                    p.scale(1.0 - 0.3 * tq, 1.0)
+                    p.translate(-ex, -ey)
+            if pose.x_eyes or pose.sad > 0.3 or pose.squint > 0.45:
+                # the drawn-line eyes, sized to her big eyes
+                z = self.EYE_LOOK["rx"] / 2.6
+                p.translate(ex, ey)
+                p.scale(z, z)
+                p.translate(-ex, -ey)
             if pose.x_eyes:
                 p.setPen(ink)
                 p.drawLine(QPointF(ex - 1.5, ey - 1.5), QPointF(ex + 1.5, ey + 1.5))
@@ -602,69 +1107,29 @@ class LunaSkin(Skin):
                 arc.quadTo(QPointF(ex, ey - 0.6), QPointF(ex + 1.9, ey - 0.2 * s))
                 p.drawPath(arc)
                 p.setPen(Qt.NoPen)
-            elif pose.squint > 0.45:                            # scrunched: > <
-                p.setPen(QPen(self.INK, 1.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-                sq = QPainterPath(QPointF(ex - 1.8 * s, ey - 1.3))
-                sq.lineTo(QPointF(ex + 1.4 * s, ey))
-                sq.lineTo(QPointF(ex - 1.8 * s, ey + 1.3))
+            elif pose.squint > 0.45:
+                # squeezed shut (a big, cozy yawn): soft, gently arched lids
+                p.setPen(QPen(QColor(*self.MOUTH, 235), 0.85, Qt.SolidLine, Qt.RoundCap))
+                p.setBrush(Qt.NoBrush)
+                sq = QPainterPath(QPointF(ex - 1.9, ey + 0.5))
+                sq.quadTo(QPointF(ex, ey - 0.7), QPointF(ex + 1.9, ey + 0.5))
                 p.drawPath(sq)
                 p.setPen(Qt.NoPen)
-            elif asleep or pose.blink > 0.6 or pose.lids > 0.92:
-                p.setPen(ink)
-                arc = QPainterPath(QPointF(ex - 1.9, ey))
-                arc.quadTo(QPointF(ex, ey + 1.4), QPointF(ex + 1.9, ey))
-                p.drawPath(arc)
-                p.setPen(Qt.NoPen)
-            elif pose.happy > 0.3:
-                p.setPen(ink)
-                arc = QPainterPath(QPointF(ex - 1.9, ey + 0.6))
-                arc.quadTo(QPointF(ex, ey - 1.8), QPointF(ex + 1.9, ey + 0.6))
-                p.drawPath(arc)
-                p.setPen(Qt.NoPen)
             else:
-                # big round blue kitten eyes with two sparkles
-                h = 3.0 * (1.0 - pose.blink)
-                outer = QPainterPath()
-                outer.addEllipse(QPointF(ex, ey), 2.8, max(0.3, h))
-                socket = QPainterPath()
-                socket.addEllipse(QPointF(ex, ey), 2.75, max(0.3, h) - 0.05)
-                if pose.lids > 0.02:                      # heavy lids: the top is covered
-                    lid_y = ey - h + 2 * h * pose.lids * 0.85
-                    cut = QPainterPath()
-                    cut.addRect(QRectF(ex - 3.5, lid_y, 7.0, 8.0))
-                    socket = socket.intersected(cut)
-                    outer = outer.intersected(cut)
-                p.setBrush(QColor(40, 34, 48))
-                p.drawPath(outer)
-                p.save()
-                p.setClipPath(socket, Qt.IntersectClip)
-                ix, iy = ex + 0.55 * lx, ey + 0.5 * (1 - pose.blink) + 0.5 * ly
-                p.setBrush(self.EYE)
-                p.drawEllipse(QPointF(ix, iy), 2.2, max(0.25, h * 0.72))
-                p.setBrush(QColor(30, 26, 40))
-                p.drawEllipse(QPointF(ix + 0.1 * lx, iy + 0.1 * ly), 1.3,
-                              max(0.2, h * 0.5))
-                p.restore()
-                p.setBrush(QColor(255, 255, 255, 245))
-                cx_, cy_ = ex + 0.11 * lx, ey + 0.1 * ly
-                if pose.lids < 0.45:
-                    p.drawEllipse(QPointF(cx_ + 0.9, cy_ - 1.1), 0.9, 0.9)
-                p.drawEllipse(QPointF(cx_ - 0.9, cy_ + 1.0), 0.4, 0.4)
-                if pose.lids > 0.02:                      # the lid's soft edge
-                    lid_y = ey - h + 2 * h * pose.lids * 0.85
-                    hw = 2.75 * math.sqrt(max(0.0, 1 - ((lid_y - ey) / max(0.3, h)) ** 2))
-                    p.setPen(QPen(self.INK, 0.9, Qt.SolidLine, Qt.RoundCap))
-                    lid = QPainterPath(QPointF(ex - hw - 0.2, lid_y + 0.2))
-                    lid.quadTo(QPointF(ex, lid_y - 0.5), QPointF(ex + hw + 0.2, lid_y + 0.2))
-                    p.drawPath(lid)
-                    p.setPen(Qt.NoPen)
+                self._open_eye(p, ex, ey, s, lx, ly, pose)
             p.restore()
 
         p.restore()
 
-        # nose, mouth and whiskers: the front of the face, turning most
+        # nose, mouth and whiskers: the front of the face, turning most;
+        # set a little lower, so eyes, nose and chin are evenly spaced
         p.save()
-        p.translate(hx, hy)
+        p.translate(hx + 4.6 * tq, hy + self.NOSE_DY)
+        bridge = QRadialGradient(QPointF(0, -1.4), 1.7)          # a soft pink shadow above
+        bridge.setColorAt(0.0, QColor(226, 150, 160, 70))
+        bridge.setColorAt(1.0, QColor(226, 150, 160, 0))
+        p.setBrush(bridge)
+        p.drawEllipse(QPointF(0, -1.4), 1.3, 1.7)
         p.setBrush(QColor(236, 140, 160))
         nose = QPainterPath(QPointF(-1.2, -0.5))
         nose.lineTo(QPointF(1.2, -0.5))
@@ -677,20 +1142,29 @@ class LunaSkin(Skin):
             m = pose.mouth
             mw, mh = 1.4 + 1.7 * m, 0.5 + 4.0 * m
             cy_m = 1.2 + mh * 0.55
-            p.setPen(QPen(self.INK, 0.7))
+            p.setPen(QPen(QColor(*self.MOUTH), 0.6))
             p.setBrush(QColor(110, 52, 64))
             mouth = QPainterPath(QPointF(-mw, 1.1))
             mouth.cubicTo(QPointF(-mw * 1.05, cy_m + mh * 0.6), QPointF(mw * 1.05, cy_m + mh * 0.6),
                           QPointF(mw, 1.1))
             mouth.quadTo(QPointF(0, 0.6), QPointF(-mw, 1.1))
             p.drawPath(mouth)
+            # the tongue lies neatly along the bottom of the mouth (kept
+            # inside it), a soft mound with a little dip in the middle
             p.setPen(Qt.NoPen)
+            p.save()
+            p.setClipPath(mouth, Qt.IntersectClip)
             p.setBrush(QColor(255, 150, 168))
-            tg = QPainterPath(QPointF(-mw * 0.7, cy_m + mh * 0.45))
-            tg.quadTo(QPointF(0, cy_m - mh * 0.05), QPointF(mw * 0.7, cy_m + mh * 0.45))
-            tg.quadTo(QPointF(mw * 0.9, cy_m + mh * 0.05), QPointF(mw * 0.55, cy_m - mh * 0.1))
-            tg.quadTo(QPointF(0, cy_m + mh * 0.62), QPointF(-mw * 0.7, cy_m + mh * 0.45))
+            floor = 0.25 * 1.1 + 0.75 * (cy_m + mh * 0.6)       # the mouth's lowest point
+            tg = QPainterPath(QPointF(-mw * 0.85, floor + 0.4))
+            tg.quadTo(QPointF(-mw * 0.55, floor - mh * 0.42), QPointF(0, floor - mh * 0.3))
+            tg.quadTo(QPointF(mw * 0.55, floor - mh * 0.42), QPointF(mw * 0.85, floor + 0.4))
+            tg.closeSubpath()
             p.drawPath(tg)
+            p.setPen(QPen(QColor(220, 110, 130, 160), 0.3, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(0, floor - mh * 0.28), QPointF(0, floor - mh * 0.12))
+            p.restore()
+            p.setPen(Qt.NoPen)
             p.setBrush(QColor(255, 255, 255))
             for s_ in (-1, 1):
                 fang = QPainterPath(QPointF(s_ * mw * 0.55, 1.15))
@@ -699,10 +1173,11 @@ class LunaSkin(Skin):
                 p.drawPath(fang)
         elif pose.tongue > 0.05 and not asleep:
             # a lick: the little mouth, and a pink tongue tip peeking out
-            p.setPen(QPen(self.INK, 0.8, Qt.SolidLine, Qt.RoundCap))
-            mouth = QPainterPath(QPointF(-1.8, 1.3))
-            mouth.quadTo(QPointF(-0.9, 2.3), QPointF(0, 1.1))
-            mouth.quadTo(QPointF(0.9, 2.3), QPointF(1.8, 1.3))
+            p.setPen(QPen(QColor(*self.MOUTH, 220), 0.42, Qt.SolidLine, Qt.RoundCap))
+            p.setBrush(Qt.NoBrush)
+            mouth = QPainterPath(QPointF(-1.15, 1.25))
+            mouth.quadTo(QPointF(-0.55, 1.95), QPointF(0, 1.3))
+            mouth.quadTo(QPointF(0.55, 1.95), QPointF(1.15, 1.25))
             p.drawPath(mouth)
             p.setPen(QPen(QColor(200, 90, 110), 0.5))
             p.setBrush(QColor(255, 140, 160))
@@ -712,23 +1187,48 @@ class LunaSkin(Skin):
             open_ = 0.5 + 0.6 * abs(math.sin(now * 14.0))
             p.setBrush(QColor(90, 50, 60))
             p.drawEllipse(QPointF(0, 2.1), 1.2, open_)
-        elif not asleep:
-            p.setPen(QPen(self.INK, 0.8, Qt.SolidLine, Qt.RoundCap))
-            mouth = QPainterPath(QPointF(-1.8, 1.3))
-            mouth.quadTo(QPointF(-0.9, 2.3), QPointF(0, 1.1))
-            mouth.quadTo(QPointF(0.9, 2.3), QPointF(1.8, 1.3))
+        elif pose.soft_mouth > 0.5 and not asleep:
+            # relaxed: just a tiny soft line
+            p.setPen(QPen(QColor(*self.MOUTH, 150), 0.45, Qt.SolidLine, Qt.RoundCap))
+            p.setBrush(Qt.NoBrush)
+            mouth = QPainterPath(QPointF(-0.7, 1.7))
+            mouth.quadTo(QPointF(0, 2.0), QPointF(0.7, 1.7))
             p.drawPath(mouth)
-        p.setPen(QPen(QColor(150, 128, 118, 150), 0.6))
-        wl = -1.4 * swing                          # whisker tips trail the swing
-        for s in (-1, 1):
-            for k in (-1, 1):
-                p.drawLine(QPointF(5.8 * s, 0.6 + 0.6 * k),
-                           QPointF(12.8 * s + wl, -0.2 + 1.8 * k + abs(wl) * 0.3))
+        elif not asleep:
+            # a small, simple, soft kitten w
+            p.setPen(QPen(QColor(*self.MOUTH, 220), 0.42, Qt.SolidLine, Qt.RoundCap,
+                          Qt.RoundJoin))
+            p.setBrush(Qt.NoBrush)
+            mouth = QPainterPath(QPointF(-1.15, 1.25))
+            mouth.quadTo(QPointF(-0.55, 1.95), QPointF(0, 1.3))
+            mouth.quadTo(QPointF(0.55, 1.95), QPointF(1.15, 1.25))
+            p.drawPath(mouth)
+        # rosy cheeks, under the whiskers
         p.setPen(Qt.NoPen)
-        # rosy cheeks
         p.setBrush(QColor(255, 150, 170, 90))
         p.drawEllipse(QPointF(-7.0, 1.0), 1.7, 1.0)
-        p.drawEllipse(QPointF(7.0, 1.0), 1.7, 1.0)
+        p.drawEllipse(QPointF(7.0 * (1.0 - 0.5 * tq), 1.0), 1.7 * (1.0 - 0.4 * tq), 1.0)
+        # whiskers on top: soft light cream with a thin warm taupe edge, so
+        # they read on her white cheeks and on a light or dark canvas
+        wl = -1.4 * swing + 1.3 * pose.whisker     # whisker tips trail the swing
+        for pen in (QPen(QColor(128, 102, 90, 120), 0.78, Qt.SolidLine, Qt.RoundCap),
+                    QPen(QColor(255, 250, 238, 240), 0.42, Qt.SolidLine, Qt.RoundCap)):
+            p.setPen(pen)
+            for s in (-1, 1):
+                # shorter on the side she turns toward (and, a beat behind,
+                # the trailing side drawn out)
+                sq = 1.0 - s * (0.12 * pose.head_x + 0.35 * (pose.head_x - pose.ear_x)
+                                + 0.35 * tq)
+                root = 5.8 * (1.0 - 0.5 * tq) if s > 0 else 5.8
+                if s > 0 and tq > 1.0:
+                    # the walk's fuller turn: the far whiskers end nearer the cheek
+                    sq *= 1.0 - 0.8 * (tq - 1.0)
+                for k in (-1, 0, 1):
+                    ln = 5.4 if k else 5.8               # the middle one a touch longer
+                    p.drawLine(QPointF(root * s, 0.6 + 0.6 * k),
+                               QPointF(root * s + ln * sq * s + wl,
+                                       -0.2 + 1.8 * k + abs(wl) * 0.3))
+        p.setPen(Qt.NoPen)
         p.restore()
 
 
@@ -747,6 +1247,7 @@ class LunaSkin(Skin):
     GROUND = 21.0
     HIP_Y = 13.2
     WALK_HEAD = (10.0, -5.0, 0.9)            # where the head sits, and its scale
+    WALK_LIFT = 2.6                          # walking, she stands this much taller
 
     def step_cycle(self, trot: bool) -> float:
         """Base units walked per full step cycle: a planted foot slides back
@@ -783,6 +1284,11 @@ class LunaSkin(Skin):
         if self.walking(pose) and act not in self.SIDE_ACTS:
             c, feet = self._walk_feet(pose)
             trot = pose.trot > 0.5
+            # she walks tall: body, hips and head up, longer legs showing
+            lift = self.WALK_LIFT
+            rig["body"][1] -= lift
+            rig["body"][3] -= 0.6
+            rig["head"][1] -= lift
             bob = (1.2 if trot else 1.05) * math.cos(4 * math.pi * c)   # a bouncy little step
             rig["body"][1] += bob
             rig["body"][4] = 2.0 * math.sin(2 * math.pi * c) * 0.5
@@ -794,15 +1300,17 @@ class LunaSkin(Skin):
                 rig["face"]["ear_flat"] = 0.2
                 rig["tail_rest"] = (0.05, -0.35, -0.85, -1.25)   # low, tip lifted
                 rig["tail_scale"] = 0.9
+            # the head turns further into the way she goes (a fuller 3/4)
+            rig["face"].update(three_q=1.3, head_x=0.55)
             hb = 0.95 * math.cos(4 * math.pi * c - 0.9)  # the head a beat behind
             rig["head"][1] += hb
             rig["head"][2] = -3.0 * math.sin(2 * math.pi * c)        # a happy head-sway
             # floppy ears: they bounce a beat after the head
             rig["face"]["ear_x"] = 0.35 + 0.3 * math.sin(4 * math.pi * c - 1.8)
             for hx, fx, lift, near in feet:
-                rig["legs"].append(((hx, self.HIP_Y + bob * 0.7),
+                rig["legs"].append(((hx, self.HIP_Y - lift + bob * 0.7),
                                     (hx + fx, g - 1.2 - lift), near, -0.5 if lift else 0.4))
-            rig["tail_y"] = bob * 0.6
+            rig["tail_y"] = bob * 0.6 - lift
             return rig
         legs = {k: [hx, self.HIP_Y, hx, g - 1.2, near, 0.0]
                 for k, (hx, near) in dict(bf=(-7.5, False), ff=(6.5, False),
@@ -813,20 +1321,79 @@ class LunaSkin(Skin):
                      if p > 0.72 else 0.0)
             hold = self._bump(p, 0.3, 0.6)
             for key in ("ff", "fn"):
-                legs[key][1] += 3.5 * k
-                legs[key][2] += 9.0 * k + (0.8 if key == "fn" else 0.0) * k
+                legs[key][1] += 4.5 * k
+                legs[key][2] += 9.5 * k + (0.8 if key == "fn" else 0.0) * k
             for key in ("bf", "bn"):
-                legs[key][1] -= 3.4 * k
-            rig["body"][4] = 13.0 * k + 6.0 * shake
-            rig["body"][1] += 1.2 * k
+                legs[key][1] -= 3.8 * k
+            rig["body"][4] = 16.0 * k + 6.0 * shake
+            rig["body"][1] += 1.4 * k
             rig["head"][0] += 3.5 * k
-            rig["head"][1] += 8.0 * k
+            rig["head"][1] += 9.5 * k
             rig["head"][2] = 8.0 * k + 14.0 * shake
-            rig["face"].update(squint=1.0 if k > 0.5 else 0.0, ear_flat=0.4 * k,
+            # ...and the shake at the end: the ears flap, the fur fluffs up
+            fluff = abs(shake)
+            rig["face"].update(squint=1.0 if k > 0.5 or fluff > 0.3 else 0.0,
+                               ear_flat=0.4 * k + 0.5 * fluff,
+                               ear_x=0.35 + 1.4 * shake,
                                mouth=0.85 * self._bump(p, 0.32, 0.58))
+            rig["sq"] = 1.0 + 0.05 * fluff
+            rig["tail_y"] = 1.2 * shake
             rig["tail_rest"] = (-0.9 * k - 0.6 * (1 - k), -1.45 * k - 1.1 * (1 - k),
                                 -1.75 * k - 1.5 * (1 - k), -2.1 * k - 1.6 * (1 - k))
-            rig["jitter"] = 0.25 * hold
+            rig["jitter"] = max(0.25 * hold, 0.6 * fluff)
+        elif act == "flop":
+            # the signature ragdoll flop: down onto her side all at once,
+            # heavy and limp on the floor (paws dangling, the tail lying
+            # out behind her, eyes squeezed content), then back up
+            a_, b_ = self.FLOP_SIDE
+            fall = self._ramp(p, a_, a_ + 0.12)
+            rise = self._ramp(p, b_ - 0.1, b_)
+            k = fall * (1 - rise)
+            bounce = self._bump(p, a_ + 0.1, a_ + 0.22)
+            breath = 0.3 * math.sin(now * 1.8) * k
+            b = rig["body"]
+            b[0] -= 4.0 * k
+            b[2] += 2.2 * k
+            b[3] -= 2.6 * k - breath
+            b[1] += (g - 0.4 - b[3] - b[1]) * k + 0.5 * bounce
+            b[4] = -3.0 * k
+            rig["sq"] = 1.0 - 0.06 * bounce
+            dangle = 0.5 * math.sin(now * 2.2) * k
+            for key in ("ff", "fn"):
+                legs[key][0] -= 3.0 * k
+                legs[key][1] += 3.5 * k
+                legs[key][2] += (5.5 if key == "fn" else 3.5) * k + dangle
+                legs[key][3] += (0.0 if key == "fn" else -1.2) * k
+            for key in ("bf", "bn"):
+                legs[key][0] -= 4.5 * k
+                legs[key][1] += 3.5 * k
+                legs[key][2] += (-1.0 if key == "bn" else -3.0) * k
+                legs[key][3] += (0.0 if key == "bn" else -1.2) * k
+            # the head tips over sideways, one cheek flat on the floor
+            rig["head"][0] -= 2.2 * k
+            rig["head"][1] += 13.6 * k - 0.4 * bounce      # (it lags the thump)
+            rig["head"][2] = 44.0 * k
+            rig["face"].update(happy=k, ear_flat=0.35 * k, look_x=1.0, soft_mouth=k,
+                               three_q=1.0 - 0.6 * k)
+            # the tail flows out behind her, then (settled) rises from her
+            # rump, arcs up over her back and comes down to rest along her
+            # hip and flank. Every segment only ever turns one way (up and
+            # over), so the plume never folds or crosses itself, and it
+            # never meets the floor or her paws.
+            curl = self._ramp(p, a_ + 0.2, a_ + 0.42) * (1 - self._ramp(p, b_ - 0.24, b_ - 0.12))
+            out = (0.5 * k - 0.7 * (1 - k), 0.0 * k - 1.2 * (1 - k),
+                   -0.5 * k - 1.6 * (1 - k), -1.1 * k - 1.75 * (1 - k))
+            wrap = (-2.75, -3.1, -3.45, -3.8)
+            rig["tail_rest"] = tuple(o_ + (w_ - o_) * curl for o_, w_ in zip(out, wrap))
+            # its root moves to the top of her rump as it rises, and the
+            # plume, lying along her, is a little smaller
+            up = curl * curl
+            rig["tail_x"] = (9.5 - b[2]) * up
+            rig["tail_y"] = rig.get("tail_y", 0.0) + 1.5 * up
+            rig["tail_scale"] = 1.0 - 0.22 * up
+            rig["beans"] = self._ramp(p, a_ + 0.25, a_ + 0.4) * (1 - self._ramp(p, b_ - 0.24, b_ - 0.14))
+            rig["flop_bend"] = 0.4 + 0.8 * k
+            rig["dangle"] = 1.0 - 0.6 * k
         elif act == "crouch":
             k = self._ramp(p, 0.0, 0.45)
             wig = 0.9 * math.sin(now * 24.0) * self._ramp(p, 0.4, 0.7)
@@ -874,7 +1441,7 @@ class LunaSkin(Skin):
             rig["face"].update(squint=1.0 if squash > 0.6 else 0.0)
         for key in ("bf", "ff", "bn", "fn"):
             hx, hy, fx, fy, near, _ = legs[key]
-            rig["legs"].append(((hx, hy), (fx, fy), near, 0.4))
+            rig["legs"].append(((hx, hy), (fx, fy), near, rig.get("flop_bend", 0.4)))
         return rig
 
     def _draw_side(self, p: QPainter, pose: Pose) -> None:
@@ -883,7 +1450,8 @@ class LunaSkin(Skin):
         if pose.facing < 0:
             p.scale(-1, 1)
         rig = self._side_rig(pose)
-        outline = QPen(self.LINE, 0.8)
+        self.dangle = rig.get("dangle", 1.0)
+        outline = QPen(self.LINE, 0.7)
         fur = QRadialGradient(QPointF(-2, 3), 22)
         fur.setColorAt(0.0, self.CREAM)
         fur.setColorAt(1.0, self.CREAM_LO)
@@ -904,9 +1472,10 @@ class LunaSkin(Skin):
         p.drawEllipse(QPointF(0, self.GROUND + 1.2), 13 * airy, 1.8)
 
         bx, by, brx, bry, brot = rig["body"]
+        walking = self.walking(pose) and pose.act not in self.SIDE_ACTS
         # the plume, held up over her back (drawn mirrored so it leans back)
         p.save()
-        p.translate(bx + 1.2, by - 18.5 + rig["tail_y"])
+        p.translate(bx + 1.2 + rig.get("tail_x", 0.0), by - 18.5 + rig["tail_y"])
         p.scale(-1, 1)
         # held low (crouching, trotting) it is a touch smaller, so it sweeps
         # out behind her without running into the sprite's edge
@@ -916,28 +1485,44 @@ class LunaSkin(Skin):
             p.scale(low, low)
             p.translate(-8.5, -14.5)
         tpose = pose.but(walk=pose.walk or 1e-3)
+        self._tail_dx = rig.get("tail_x", 0.0)       # (its root moved back: the edge is nearer)
         self._draw_tail(p, tpose, rest=rig["tail_rest"])
+        tail_xf = p.transform()
         p.restore()
 
-        def leg(hip, foot, near, bend):
+        def leg(hip, foot, near, bend, paw=True):
+            hind = hip[0] < 0
             hip, foot = QPointF(*hip), QPointF(*foot)
-            mid = QPointF((hip.x() + foot.x()) / 2 + (1.2 if hip.x() > 0 else -1.2) * bend,
-                          (hip.y() + foot.y()) / 2)
-            path = QPainterPath(hip)
-            path.quadTo(mid, foot)
-            shade = QColor(248, 243, 236) if near else QColor(222, 210, 200)
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(self.LINE, 7.4, Qt.SolidLine, Qt.RoundCap))
-            p.drawPath(path)
-            p.setPen(QPen(shade, 6.0, Qt.SolidLine, Qt.RoundCap))
-            p.drawPath(path)
-            p.setPen(Qt.NoPen)
-            self._mitten(p, outline, QPointF(foot.x() + 0.9, foot.y() + 0.5),
-                         1.0 if near else 0.6)
+            if walking:
+                # each step reads: a soft shadow under a planted paw,
+                # fading as the paw lifts
+                down = max(0.0, 1.0 - (self.GROUND - 1.2 - foot.y()) / 2.5)
+                if down > 0.02:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(90, 72, 66, int((70 if near else 50) * down)))
+                    p.drawEllipse(QPointF(foot.x() + 0.9, self.GROUND + 0.9),
+                                  3.9 * (0.7 + 0.3 * down), 0.95)
+            # the hind leg's hock juts back; the foreleg's elbow sits under her
+            self._limb(p, hip, foot,
+                       bend=(-1.2 if hind else 1.2) * bend - (0.9 if hind else 0.0),
+                       w0=(5.2 if near else 4.4) if hind else 3.8, w1=2.9, near=near,
+                       hock=hind)
+            if paw:
+                at = QPointF(foot.x() + 0.9, foot.y() + 0.5)
+                self._mitten(p, outline, at, 1.0 if near else 0.6,
+                             beans=rig.get("beans", 0.0) if (near and hind) else 0.0)
+                if walking and not near:
+                    # the far paws sit back in the shade, apart from the near ones
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(128, 116, 126, 44))
+                    p.drawEllipse(at, 3.6, 2.4)
 
-        for hip, foot, near, bend in rig["legs"]:          # far side first
+        # the far legs tuck under the body (its outline makes the join)
+        self._far_shade = walking
+        for hip, foot, near, bend in rig["legs"]:
             if not near:
                 leg(hip, foot, near, bend)
+        self._far_shade = False
         # body: round, plush and low, rolling and squashing with each step
         p.save()
         p.translate(bx, by + bry)
@@ -949,7 +1534,7 @@ class LunaSkin(Skin):
         p.drawEllipse(QPointF(0, 0), brx, bry)
         p.setPen(Qt.NoPen)
         under = QRadialGradient(QPointF(0, bry * 0.8), 12)
-        under.setColorAt(0.0, QColor(150, 140, 160, 70))
+        under.setColorAt(0.0, QColor(140, 126, 140, 105 if walking else 70))
         under.setColorAt(1.0, QColor(150, 140, 160, 0))
         p.setBrush(under)
         p.drawEllipse(QPointF(0, bry * 0.55), brx - 1.5, 3.6)
@@ -960,17 +1545,51 @@ class LunaSkin(Skin):
         p.setBrush(top)
         p.drawEllipse(QPointF(-2, -bry * 0.45), brx * 0.7, bry * 0.45)
         # the white bib, at the front
-        j = rig.get("jitter", 0.0) * math.sin(pose.now * 150.0)
-        bib = QPainterPath(QPointF(brx - 7.0, -bry + 2.5))
-        bib.cubicTo(QPointF(brx + 1.6 + j, -bry + 3.5), QPointF(brx + 2.2 + j, bry * 0.45),
-                    QPointF(brx - 4.0, bry * 0.85))
+        j = rig.get("jitter", 0.0) * math.sin(2 * math.pi * 3.0 * pose.now)
+        # the white chest ruff, fluffing out at the front in soft pointed
+        # locks that bounce a little with each step
+        edge = QPainterPath(QPointF(brx - 7.0, -bry + 2.5))
+        edge.cubicTo(QPointF(brx + 1.6 + j, -bry + 3.5), QPointF(brx + 2.2 + j, bry * 0.45),
+                     QPointF(brx - 4.0, bry * 0.85))
+        bounce = 0.3 * math.sin(4 * math.pi * ((pose.walk / (2 * math.pi)) % 1.0)) \
+            if self.walking(pose) else 0.0
+        bib = QPainterPath(edge.pointAtPercent(0.0))
+        n_ = 7
+        for i in range(1, n_ + 1):
+            t0, t1 = (i - 1) / n_, i / n_
+            q0, q1 = edge.pointAtPercent(t0), edge.pointAtPercent(t1)
+            tm = 0.5 * (t0 + t1)
+            qm = edge.pointAtPercent(tm)
+            out = 1.3 + 0.5 * math.sin(i * 2.1) + bounce
+            tip = QPointF(qm.x() + out * (0.8 - 0.3 * tm), qm.y() + out * (0.25 + 0.6 * tm))
+            bib.quadTo(tip, q1)
         bib.cubicTo(QPointF(brx - 5.0, 2), QPointF(brx - 6.5, -2), QPointF(brx - 7.0, -bry + 2.5))
+        p.setPen(QPen(QColor(190, 176, 168, 140), 0.45, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.setBrush(QColor(255, 252, 244))
         p.drawPath(bib)
+        p.setPen(Qt.NoPen)
         p.restore()
+        # the near legs come over it: a haunch and a shoulder on her side
         for hip, foot, near, bend in rig["legs"]:
             if near:
                 leg(hip, foot, near, bend)
+        # the flop's curl, lying along her hip and flank: drawn over her
+        # (and her near legs), all but its root, so the seam falls on her
+        # outline; it comes in as it arcs down over her back
+        round_ = min(1.0, max(0.0, (-self._tail["rest"][1] - 2.3) / 0.5)) \
+            if pose.act == "flop" and not self._tail.get("front") else 0.0
+        if round_ > 0.0:
+            p.save()
+            p.setTransform(tail_xf)
+            p.setOpacity(round_)
+            keep = QPainterPath()
+            keep.addRect(QRectF(-60, -60, 120, 120))
+            root = QPainterPath()
+            root.addEllipse(QPointF(8.5, 14.5), 4.2, 4.2)
+            p.setClipPath(keep.subtracted(root), Qt.IntersectClip)
+            self._paint_tail(p, tpose, *self._tail_geom)
+            p.restore()
+        self._tail_dx = 0.0
 
         # the head: big and round (she's a kitten), bobbing a beat after the body
         hx, hy, hrot, k = rig["head"]
@@ -979,12 +1598,100 @@ class LunaSkin(Skin):
         p.rotate(hrot)
         p.scale(k, k)
         p.translate(0, 4)
-        look = pose.but(**dict(dict(carried=0.0, head_x=0.35, head_y=0.0, ear_x=0.35),
+        look = pose.but(**dict(dict(carried=0.0, head_x=0.35, head_y=0.0, ear_x=0.35,
+                                    three_q=1.0),
                                **rig["face"]))
         self._head_rel = p.transform() * self._base_xf.inverted()[0]
         self._draw_head(p, look, outline, fur)
         p.restore()
         p.restore()
+
+    def _limb(self, p: QPainter, hip: QPointF, foot: QPointF, bend: float,
+              w0: float, w1: float, near: bool, hock: bool = False) -> None:
+        """A plush leg: full at the shoulder or thigh, a soft swell at the
+        knee, slimming to the wrist, cream going to the white of the mitten.
+        A far leg is drawn under the body and outlined all round; a near
+        one over it, outlined only down its sides, fading in from the hip
+        (no cap across the top). ``bend`` bows the middle forward (+) or
+        back (-); ``hock``: a rounded haunch and a fur tuft at the hock."""
+        dx, dy = foot.x() - hip.x(), foot.y() - hip.y()
+        ln = max(1e-3, math.hypot(dx, dy))
+        nx, ny = -dy / ln, dx / ln
+        if nx > 0:                                    # "back" is behind her (-x)
+            nx, ny = -nx, -ny
+        mid = QPointF((hip.x() + foot.x()) / 2 - nx * bend, (hip.y() + foot.y()) / 2 - ny * bend)
+        n = 10
+        back, front = [], []
+        for i in range(n + 1):
+            t = i / n
+            a, b, c = (1 - t) ** 2, 2 * (1 - t) * t, t * t
+            x = a * hip.x() + b * mid.x() + c * foot.x()
+            y = a * hip.y() + b * mid.y() + c * foot.y()
+            w = w0 + (w1 - w0) * t ** 0.8 + 0.3 * math.sin(math.pi * t)
+            tuft = (1.1 * self._bump(t, 0.5, 0.8) ** 2 + 0.8 * self._bump(t, 0.0, 0.45)
+                    if hock else 0.0)
+            back.append(QPointF(x + nx * (w + tuft), y + ny * (w + tuft)))
+            front.append(QPointF(x - nx * w, y - ny * w))
+        def smooth(pts, path=None):
+            """A smooth curve through ``pts`` (via their midpoints)."""
+            if path is None:
+                path = QPainterPath(pts[0])
+            else:
+                path.lineTo(pts[0])
+            for i in range(1, len(pts)):
+                path.quadTo(pts[i - 1], QPointF((pts[i - 1].x() + pts[i].x()) / 2,
+                                                (pts[i - 1].y() + pts[i].y()) / 2))
+            path.lineTo(pts[-1])
+            return path
+        shape = smooth(back)
+        smooth(front[::-1], shape)
+        shape.closeSubpath()
+        top = QColor(245, 238, 229) if near else QColor(210, 197, 186)
+        low = QColor(255, 252, 247) if near else QColor(228, 219, 210)
+        if not near and getattr(self, "_far_shade", False):
+            top, low = QColor(196, 184, 180), QColor(214, 205, 202)   # cooler, in her shadow
+        grad = QLinearGradient(hip, foot)
+        line = QColor(self.LINE)
+        if not near:
+            grad.setColorAt(0.0, top)
+            grad.setColorAt(0.5, top)
+            grad.setColorAt(1.0, low)
+            line.setAlpha(int(line.alpha() * 0.8))
+            p.setPen(QPen(line, 0.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(grad)
+            p.drawPath(shape)
+            p.setPen(Qt.NoPen)
+            return
+        clear = QColor(top)
+        clear.setAlpha(0)
+        grad.setColorAt(0.0, clear)                   # melts into her side
+        grad.setColorAt(0.18, top)
+        grad.setColorAt(0.5, top)
+        grad.setColorAt(1.0, low)
+        p.setPen(Qt.NoPen)
+        p.setBrush(grad)
+        p.drawPath(shape)
+        # roundness: a soft shade just inside the back edge
+        shade = QLinearGradient(hip, foot)
+        sh0, sh1 = QColor(196, 180, 168, 0), QColor(196, 180, 168, 110)
+        shade.setColorAt(0.0, sh0)
+        shade.setColorAt(0.3, sh1)
+        shade.setColorAt(0.85, QColor(196, 180, 168, 40))
+        inner = [QPointF(q.x() - nx * 0.9, q.y() - ny * 0.9) for q in back]
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QBrush(shade), 1.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPath(smooth(inner))
+        # the sides' outline: one smooth stroke each, fading in from the hip
+        ink = QLinearGradient(hip, foot)
+        clear_line = QColor(line)
+        clear_line.setAlpha(0)
+        ink.setColorAt(0.0, clear_line)
+        ink.setColorAt(0.3, line)
+        ink.setColorAt(1.0, line)
+        for edge, width in ((back, 0.85), (front, 0.75)):
+            p.setPen(QPen(QBrush(ink), width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPath(smooth(edge))
+        p.setPen(Qt.NoPen)
 
     def place_prop(self, p: QPainter, pose: Pose) -> None:
         """Wherever her head went this frame, the accessory goes too."""
@@ -994,13 +1701,24 @@ class LunaSkin(Skin):
 
     @classmethod
     def _mitten(cls, p: QPainter, outline: QPen, at: QPointF, k: float,
-                spread: float = 0.0) -> None:
+                spread: float = 0.0, beans: float = 0.0) -> None:
         """A broad white paw with three little toe tufts. ``spread`` > 0
-        fans the toes out (pressing down), < 0 curls them in."""
+        fans the toes out (pressing down), < 0 curls them in. ``beans``:
+        turned up, the pink pads show."""
         w = 3.7 + 0.5 * spread
+        h = 2.5 - 0.3 * max(0.0, -spread)
         p.setPen(outline)
         p.setBrush(QColor(255, 253, 248))
-        p.drawEllipse(at, w, 2.5 - 0.3 * max(0.0, -spread))
+        p.drawEllipse(at, w, h)
+        if beans > 0.3:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(246, 150, 168, int(220 * min(1.0, beans))))
+            p.drawEllipse(QPointF(at.x(), at.y() + 0.5), 1.3, 0.9)      # the big pad
+            gap = 1.35 + 0.4 * spread
+            for i, dx in enumerate((-gap, 0.0, gap)):
+                p.drawEllipse(QPointF(at.x() + dx, at.y() - 1.0 - (0.25 if i == 1 else 0.0)),
+                              0.55, 0.5)
+            return
         p.setPen(QPen(QColor(200, 186, 176, int(170 * k)), 0.5, Qt.SolidLine,
                       Qt.RoundCap))
         gap = 1.2 + 0.45 * spread
@@ -1014,15 +1732,16 @@ class LunaSkin(Skin):
     # each with a resting angle. Motion enters at the root and each segment
     # follows the one before it a couple of frames late (a damped chase), so
     # it travels down the tail as an S-wave and the tip finishes last.
-    TAIL_LEN = (4.0, 5.2, 5.2, 4.6)
+    TAIL_LEN = (4.4, 5.8, 5.8, 5.2)
     TAIL_GAIN = (0.15, 0.5, 0.8, 1.0)        # root stays put, the tip moves most
-    TAIL_UP = (-0.1, -0.6, -1.1, -1.4)       # sitting: a soft J rising beside her (never curled over)
-    TAIL_WALK = (-0.7, -1.3, -1.6, -1.75)    # walking: held up like a feather duster
+    TAIL_UP = (-0.05, -1.0, -1.75, -1.3)     # sitting: a flowing S beside her (never curled over;
+                                             # a bend no tighter than the plume is thick)
+    TAIL_WALK = (-0.6, -1.25, -1.75, -1.0)   # walking: up in an S, the tip curling back
     TAIL_DRAPE = (1.0, 2.3, 2.95, 3.15)      # asleep: wrapped round her paws
     TAIL_HANG = (0.9, 1.2, 1.3, 1.25)        # held up: hangs down
     TAIL_LAG_S = 0.07                        # ~2 frames per node
     TAIL_FLOOR = 16.8                        # its centreline lies no lower (the floor)
-    TAIL_MAX_X = 19.5                        # ... and reaches no further out
+    TAIL_MAX_X = 18.6                        # ... and reaches no further out (room for the wisps)
     TAIL_SETTLE_S = 0.16                     # heavy, cushioned settling
 
     def _tail_step(self, pose: Pose, rest_override=None):
@@ -1106,7 +1825,7 @@ class LunaSkin(Skin):
             y += ln * math.sin(a)
             # the floor and the sprite's edge: it drapes along them rather
             # than poking out of the frame
-            nodes.append(QPointF(self._soft_cap(x, self.TAIL_MAX_X),
+            nodes.append(QPointF(self._soft_cap(x, self.TAIL_MAX_X + getattr(self, "_tail_dx", 0.0)),
                                  self._soft_cap(y, self.TAIL_FLOOR - 1.2 * pose.carried)))
         # a smooth centreline through the nodes (Catmull-Rom)
         pts = []
@@ -1130,7 +1849,7 @@ class LunaSkin(Skin):
         def radius(t: float) -> float:
             # slim root, full and bushy toward the end
             k = min(1.0, t / 0.7)
-            return (2.4 + 3.3 * k * k * (3 - 2 * k)) * flat
+            return (1.9 + 2.0 * k * k * (3 - 2 * k)) * flat
 
         frame = []
         for i in range(n):
@@ -1151,12 +1870,16 @@ class LunaSkin(Skin):
                 nx, ny, tx, ty, r = frame[i]
                 q = QPointF(pts[i].x() + nx * r * side, pts[i].y() + ny * r * side)
                 nx2, ny2, tx2, ty2, r2 = frame[i + 1]
-                rm = 0.5 * (r + r2) * 1.16 + 0.35
+                rm = 0.5 * (r + r2) * 1.08 + 0.15
                 mx = 0.5 * (pts[i].x() + pts[i + 1].x())
                 my = 0.5 * (pts[i].y() + pts[i + 1].y())
                 k = i / float(n - 1)
                 lock = QPointF(mx + nx * rm * side + tx * (0.8 + 0.8 * k + wob[i] * k),
                                my + ny * rm * side + ty * (0.8 + 0.8 * k + wob[i] * k))
+                # on the inside of a bend the edge can fold back over itself
+                # (a dark hook in the outline): skip a sample that would
+                if out and ((q.x() - out[-1][0].x()) * tx + (q.y() - out[-1][0].y()) * ty) < 0.3:
+                    continue
                 out.append((q, lock))
             return out
 
@@ -1178,8 +1901,8 @@ class LunaSkin(Skin):
             if f:
                 mid = math.pi * (f - 0.5) / fan
                 cm, sm = math.cos(mid), math.sin(mid)
-                lx = tip.x() + (nx * cm + tx * sm) * (r_tip * 1.17 + 0.2) + tx * 0.3
-                ly = tip.y() + (ny * cm + ty * sm) * (r_tip * 1.17 + 0.2) + ty * 0.3
+                lx = tip.x() + (nx * cm + tx * sm) * (r_tip * 1.1 + 0.1) + tx * 0.2
+                ly = tip.y() + (ny * cm + ty * sm) * (r_tip * 1.1 + 0.1) + ty * 0.2
                 env.quadTo(QPointF(lx, ly), q)
         for i in range(len(right) - 1, -1, -1):
             q, lock = right[i]
@@ -1187,8 +1910,8 @@ class LunaSkin(Skin):
         env.closeSubpath()
 
         def colour(t: float) -> QColor:
-            stops = ((0.0, (246, 238, 226)), (0.3, (214, 192, 174)),
-                     (0.7, (156, 124, 108)), (1.0, (128, 100, 88)))
+            stops = ((0.0, (246, 240, 232)), (0.3, (208, 198, 192)),
+                     (0.7, (156, 142, 138)), (1.0, (126, 114, 112)))
             for (t0, c0), (t1, c1) in zip(stops, stops[1:]):
                 if t <= t1:
                     k = (t - t0) / (t1 - t0)
