@@ -67,3 +67,24 @@ def _silent_sounds(monkeypatch):
             return
     monkeypatch.setattr(snd, "_player", lambda: None)
     yield
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Destroy the windows tests left behind while the app is still here.
+    Left to the interpreter's exit, PyQt destroys them after Python has
+    already freed the QApplication, and a widget hiding its children
+    then segfaults: a passing run ends with exit code 139."""
+    try:
+        from PyQt5 import sip
+        from PyQt5.QtWidgets import QApplication, QWidget
+    except ImportError:
+        return
+    if QApplication.instance() is None:
+        return
+    import gc
+    gc.collect()
+    left = [o for o in gc.get_objects()
+            if isinstance(o, QWidget) and not sip.isdeleted(o) and sip.ispyowned(o)]
+    for w in sorted(left, key=lambda w: not w.isWindow()):
+        if not sip.isdeleted(w):
+            sip.delete(w)

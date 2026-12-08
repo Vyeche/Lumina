@@ -102,19 +102,30 @@ def _scarf(p, skin, c, pose):
     band.closeSubpath()
     p.drawPath(band)
     sway = 0.8 * math.sin(pose.now * 2.4)
+    # the loose end hangs straight down, whichever way the head is tipped
+    # (the local direction that lands straight down on screen, mirrored or not)
+    t = p.transform()
+    det = t.m11() * t.m22() - t.m12() * t.m21()
+    vx, vy = (-t.m21() / det, t.m11() / det) if abs(det) > 1e-9 else (0.0, 1.0)
+    p.save()
+    p.translate(w * 0.45, y + 2.4)
+    p.rotate(math.degrees(math.atan2(-vx, vy)))
+    p.translate(-w * 0.45, -(y + 2.4))
+    d = getattr(skin, "dangle", 1.0)          # lying down, it can't hang so far
     tail = QPainterPath(QPointF(w * 0.45, y + 2.4))
-    tail.lineTo(QPointF(w * 0.45 + 3.0 + sway, y + 9.5))
-    tail.lineTo(QPointF(w * 0.45 + 0.2 + sway, y + 9.9))
+    tail.lineTo(QPointF(w * 0.45 + 3.0 * d + sway * d, y + 2.4 + 7.1 * d))
+    tail.lineTo(QPointF(w * 0.45 + 0.2 + sway * d, y + 2.4 + 7.5 * d))
     tail.lineTo(QPointF(w * 0.45 - 2.2, y + 3.2))
     tail.closeSubpath()
     p.drawPath(tail)
+    p.restore()
 
 
 def _glasses(p, skin, c, pose):
     pen = QPen(QColor(c).darker(130), 0.9)
     p.setPen(pen)
     p.setBrush(QColor(255, 255, 255, 40))
-    r = 2.9
+    r = getattr(skin, "eye_r", 2.9)
     for s in (-1, 1):
         p.drawEllipse(QPointF(skin.eye_dx * s, skin.eye_y), r, r)
     p.drawLine(QPointF(-skin.eye_dx + r, skin.eye_y), QPointF(skin.eye_dx - r, skin.eye_y))

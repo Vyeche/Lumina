@@ -28,12 +28,13 @@ short ``sin(pi * t)`` envelope over the rest pose, so moves overlap freely.
 Time comes from an injectable clock so tests never sleep.
 """
 
+import logging
 import math
 import random
 import time
 from typing import Callable, Dict, List, Optional
 
-from PyQt5.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer
+from PyQt5.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer
 from PyQt5.QtGui import (QColor, QCursor, QFont, QFontMetrics, QPainter, QPainterPath,
                          QPen, QRadialGradient)
 from PyQt5.QtWidgets import (QAbstractButton, QApplication, QLabel, QMenu,
@@ -45,6 +46,7 @@ from .mascot_skins import Pose
 from . import mascot_props
 
 NAME = "Lumen"
+LOG = logging.getLogger("Lumina.mascot")
 
 # --- timing (seconds) -------------------------------------------------------
 FRAME_MS = 33
@@ -54,6 +56,7 @@ GAZE_IDLE_S = 3.0       # pointer still this long: look ahead, relaxed
 SPEAK_GAP_S = 8.0          # minimum gap between two remarks
 CANVAS_QUIET_S = 4.0       # the canvas must be still this long before it speaks
 TIP_SHOW_S = 14.0
+TIP_HOLD_S = 600.0         # a tip stays up until a click, or at most this long
 REACTION_SHOW_S = 7.0
 DOZE_AFTER_S = 180.0       # nothing happening -> it dozes
 IDEA_IDLE_S = 45.0         # pointer resting in the docker, no clicks
@@ -185,6 +188,32 @@ def _envelope(t: float) -> float:
     if t <= 0.0 or t >= 1.0:
         return 0.0
     return math.sin(math.pi * t)
+
+
+# A blink: the lid closes smoothly over 7 frames, stays shut for 4, then
+# opens gently over 10 (the eye spec's slow blink); shorter blinks keep
+# the same shape, faster.
+BLINK_FRAMES = (7, 4, 10)
+SLOW_BLINK_S = sum(BLINK_FRAMES) * FRAME_MS / 1000.0
+
+
+def _smooth(x: float) -> float:
+    x = max(0.0, min(1.0, x))
+    return x * x * (3.0 - 2.0 * x)
+
+
+def _blink_shape(t: float) -> float:
+    """0 open .. 1 shut over t in [0, 1]: close, hold, open."""
+    if t <= 0.0 or t >= 1.0:
+        return 0.0
+    close, hold, opening = BLINK_FRAMES
+    n = float(close + hold + opening)
+    a, b = close / n, (close + hold) / n
+    if t < a:
+        return _smooth(t / a)
+    if t < b:
+        return 1.0
+    return 1.0 - _smooth((t - b) / (1.0 - b))
 
 
 # ---------------------------------------------------------------------------
@@ -319,8 +348,8 @@ class SpeechBubble(QWidget):
     frame timer), so it animates only while the sprite animates.
     """
 
-    PAD = 9
-    MAX_W = 240
+    PAD = 12
+    MAX_W = 300
     POP_S = 0.32
     FLASH_S = 0.7
     TYPE_CPS = 70.0        # characters per second while typing in
@@ -336,7 +365,7 @@ class SpeechBubble(QWidget):
         self._tail_up = False
         self._t0 = -1e9
         self._font = QFont(self.font())
-        self._font.setPixelSize(12)
+        self._font.setPixelSize(16)
         self.hide()
 
     @property
@@ -350,9 +379,11 @@ class SpeechBubble(QWidget):
         return age < max(self.POP_S, self.FLASH_S, len(self._text) / self.TYPE_CPS)
 
     def show_text(self, text: str, anchor: QPoint, accent: QColor,
-                  visible: QRect, gap: int = 22, pop: bool = True) -> None:
+                  visible: QRect, gap: int = 22, pop: bool = True,
+                  gap_below: Optional[int] = None) -> None:
         """Show ``text`` pointing at ``anchor`` (parent coords), ``gap`` px
-        away, kept inside ``visible``. ``pop`` plays the entrance."""
+        above it (or ``gap_below`` px below, if there's no room above),
+        kept inside ``visible``. ``pop`` plays the entrance."""
         self._text = text
         self._accent = QColor(accent)
         max_w = max(130, min(self.MAX_W, visible.width() - 12))
@@ -367,7 +398,7 @@ class SpeechBubble(QWidget):
         if above_y >= visible.top() + 2:
             y, self._tail_up = above_y, False
         else:
-            y, self._tail_up = anchor.y() + gap, True
+            y, self._tail_up = anchor.y() + (gap if gap_below is None else gap_below), True
         self._tail_x = max(14, min(bw - 14, anchor.x() - x))
         self.setGeometry(x, y, bw, bh)
         if pop:
@@ -452,10 +483,16 @@ class Zap(QWidget):
         self._src = QPointF()
         self._dst = QRectF()
         self._color = QColor(255, 214, 150)
+        self.held = False        # once it has struck, stay lit (until stop())
         self.hide()
 
-    def strike(self, src: QPointF, target: QRect, color: QColor) -> None:
-        """Zap from ``src`` to ``target`` (both in parent coordinates)."""
+    def strike(self, src: QPointF, target: QRect, color: QColor,
+               hold: bool = False) -> None:
+        """Zap from ``src`` to ``target`` (both in parent coordinates).
+        ``hold``: after the strike and the pulses, the beam and the ring
+        stay, softly and still (nothing to repaint), until ``stop``."""
+        self.held = hold
+        self._settled_drawn = False
         self._color = QColor(color)
         self._t0 = self._clock()
         area = QRectF(target).adjusted(-5, -5, 5, 5)
@@ -476,11 +513,16 @@ class Zap(QWidget):
 
     def stop(self) -> None:
         self._t0 = -1e9
+        self.held = False
         self.hide()
+
+    HELD_BEAM = 0.55         # held: how strong the beam stays
+    HELD_RING = 0.8          # ... and the ring
 
     def paintEvent(self, _event):
         age = self._clock() - self._t0
-        if age >= self.STRIKE_S + self.RING_S:
+        settled = age >= self.STRIKE_S + self.RING_S
+        if settled and not self.held:
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -496,6 +538,8 @@ class Zap(QWidget):
         # The beam: a slightly bowed bolt that shoots out, then fades.
         k = min(1.0, age / self.STRIKE_S)
         beam_a = 1.0 if age < self.STRIKE_S else max(0.0, 1.0 - (age - self.STRIKE_S) / 0.5)
+        if self.held:            # the beam eases down to a steady glow, and stays
+            beam_a = max(beam_a, self.HELD_BEAM)
         if beam_a > 0:
             mid = (self._src + end) / 2.0
             d = end - self._src
@@ -514,7 +558,7 @@ class Zap(QWidget):
             p.drawPath(path)
             # sparkles riding the beam
             p.setPen(Qt.NoPen)
-            for i in range(4):
+            for i in range(0 if settled else 4):
                 t = (age * 2.4 + i / 4.0) % 1.0 * k
                 pt = path.pointAtPercent(min(1.0, t))
                 spark = QColor(c).lighter(150)
@@ -526,6 +570,10 @@ class Zap(QWidget):
             r_age = age - self.STRIKE_S * 0.8
             fade = max(0.0, 1.0 - r_age / self.RING_S)
             pulse = 0.5 + 0.5 * math.cos(r_age * 2 * math.pi * 3 / self.RING_S)
+            if self.held:        # ...and the ring settles to a steady outline
+                fade = max(fade, self.HELD_RING)
+                if settled:
+                    pulse = 1.0
             ring = QColor(c)
             ring.setAlpha(int(200 * fade * (0.45 + 0.55 * pulse)))
             grow = 3.0 * (1.0 - pulse)
@@ -537,6 +585,25 @@ class Zap(QWidget):
             p.drawRoundedRect(rect, 8, 8)
             p.setPen(QPen(ring, 2.0))
             p.drawRoundedRect(rect, 8, 8)
+
+
+class _ClickWatch(QObject):
+    """Watches the whole app for a click, a pen touch or a tap: a tip
+    stays up until then. Never eats the event."""
+
+    PRESSES = (QEvent.MouseButtonPress, QEvent.TabletPress, QEvent.TouchBegin)
+
+    def __init__(self, on_press: Callable[[], None], parent: QObject):
+        # parented, so it goes with the helper and never outlives it on
+        # the app's filter list (a Python filter left there at shutdown
+        # can crash the interpreter on its way out)
+        super().__init__(parent)
+        self._on_press = on_press
+
+    def eventFilter(self, obj, event):
+        if event.type() in self.PRESSES:
+            self._on_press()
+        return False
 
 
 class _HitPad(QWidget):
@@ -555,8 +622,9 @@ class _HitPad(QWidget):
         self.setCursor(Qt.PointingHandCursor)
 
     def set_scale(self, scale: float) -> None:
-        side = int(round(self.SIZE * scale))
-        self.setFixedSize(side, side)
+        """Sized to the skin's body (a cat is taller than a firefly)."""
+        x0, y0, x1, y1 = self._owner.skin.hit
+        self.setFixedSize(int(round((x1 - x0) * scale)), int(round((y1 - y0) * scale)))
         self.hide()
 
     def mousePressEvent(self, event):
@@ -570,6 +638,13 @@ class _HitPad(QWidget):
 
     def contextMenuEvent(self, event):
         event.accept()          # Lumen's own menu; never the panel's as well
+
+    def hideEvent(self, event):
+        # Hidden (or moved to another parent) mid-drag, it has lost the
+        # mouse: the release will never come, so let go here.
+        if self._owner._drag_from is not None:
+            QTimer.singleShot(0, self._owner._grab_lost)
+        super().hideEvent(event)
 
 
 def _alive(obj) -> bool:
@@ -602,6 +677,7 @@ class Lumen(QWidget):
     W, H = BASE_W, BASE_H  # the current size; see _set_scale
     CANVAS_SCALE = 2.0     # out on the canvas it is about the size of Audra's cat
     HOME_INSET = 26        # px from the canvas edge (clear of its scrollbar)
+    TOP_INSET = 34         # px from the canvas top (clear of the document tabs)
     ATTENTION_S = 0.45     # the "I have something" flash before it flies or zaps
     FADE_S = 0.25
     UNFADE_S = 0.8
@@ -640,9 +716,12 @@ class Lumen(QWidget):
         self.visiting = False
         self.pos_f = QPointF(0, 0)
         self._flight = None          # (start QPointF, end QPointF, t0, dur)
+        self._restarts = 0           # trips cut off and begun again (logged)
+        self._lift_refused = False   # logged once per drag
         self._moves: Dict[str, tuple] = {}   # name -> (t0, dur, strength)
         self._look = QPointF(0, 0)
         self.asleep = False
+        self._nap = "loaf"           # how a cat sleeps this time: loaf, curl or sprawl
         self.drawing = False         # a canvas press is held
         self.alpha = 1.0
         self._fade = None            # (from, to, t0, dur)
@@ -657,6 +736,9 @@ class Lumen(QWidget):
         self._pending: Optional[tuple] = None
         self._seen = set()
         self._drag_from: Optional[QPoint] = None
+        self._lifted: Optional[QWidget] = None   # carried out of the panel: over this window
+        self._holding = False        # a tip up until the next click
+        self._click_watch = _ClickWatch(self._clicked_while_holding, self)
         self._dragged = False
         self._idea_bag: List[str] = []
 
@@ -831,8 +913,14 @@ class Lumen(QWidget):
         mode), whichever fits where the docker is now."""
         host = self._find_host()
         parent = host if host is not None else self._content
-        if self.parent() is not parent:
-            for w in (self, self.bubble, self.zap, self.hit):
+        elsewhere = [w for w in (self, self.bubble, self.zap, self.hit) if w.parent() is not parent]
+        if elsewhere:
+            # (only those: re-setting a widget's parent hides it, and the
+            # hit pad would lose the mouse)
+            LOG.info("helper moves into the %s (%d widget(s); dragging=%s)",
+                     "window" if host is not None else "panel", len(elsewhere),
+                     self._drag_from is not None)
+            for w in elsewhere:
                 w.setParent(parent)
             self.perch = None
             self.at_home = False
@@ -913,12 +1001,22 @@ class Lumen(QWidget):
         c = self.look().get("color", "light")
         return QColor(self.light_color()) if c == "light" else QColor(c)
 
-    # Pupils lead (eased ~0.4 a tick), the head follows 12% of the gaze more
-    # slowly, and the ear tips trail the head; all clamped to an ellipse.
+    # Three tiers, each a little behind the one before: the pupils go at
+    # once, the head turns 2-3 frames after them (at most ~25 degrees),
+    # and the ear tips and cheek ruff trail the head by 3-5 frames. With
+    # the pointer still, eyes and head ease back to a relaxed forward
+    # gaze over about 1.5 s. Rates are per GAZE_MS tick.
     GAZE_RX, GAZE_RY = 1.6, 1.1          # pupil travel, base units
     GAZE_REST = QPointF(0.0, 0.35)       # relaxed: ahead and a little down
+    EYE_RATE = 0.7           # tier 1: about a frame
+    HEAD_RATE = 0.45         # tier 2: 2-3 frames behind the eyes
+    HEAD_MAX = 0.72          # ~25 degrees of the head's ~35 degree full turn
+    EAR_RATE = 0.35          # tier 3: 3-5 frames behind the head
+    REST_RATE = 0.13         # back to rest over ~1.5 s (25 ticks; the head eases after the eyes)
 
     HEAD_DEADZONE = 0.28     # ~10 degrees of the head's ~35: eyes only, below it
+    PURR_HEAD_REACH = 0.4    # purring: the head turns 60% less far...
+    PURR_HEAD_RATE = 0.4     # ...and 60% more slowly
 
     def _follow_pointer(self) -> None:
         """Eyes, then head, then ears on the pointer."""
@@ -950,8 +1048,9 @@ class Lumen(QWidget):
             ux, uy = d.x() / max(dist, 1.0), d.y() / max(dist, 1.0)
             target = QPointF(ux * reach * self.GAZE_RX, uy * reach * self.GAZE_RY)
         # a blink freezes the pupils where they are
+        resting = self.asleep or idle
         if self._env("blink") < 0.6:
-            self._gaze += (target - self._gaze) * 0.4
+            self._gaze += (target - self._gaze) * (self.REST_RATE if resting else self.EYE_RATE)
         # the head turns only once the eyes have gone past a small dead
         # zone (a glance moves just the eyes; a look turns the head)
         def past(v: float) -> float:
@@ -959,8 +1058,16 @@ class Lumen(QWidget):
             return math.copysign(k, v)
         nx = past(self._gaze.x() / self.GAZE_RX)
         ny = past(self._gaze.y() / self.GAZE_RY)
-        self._head += (QPointF(nx, ny) - self._head) * 0.22
-        self._ears += (self._head - self._ears) * 0.3
+        # purring, a cat is too content to look about much: the head turns
+        # less far, and more slowly
+        purring = not self.skin.flies and "knead" in self._moves
+        reach, rate = (self.PURR_HEAD_REACH, self.HEAD_RATE * self.PURR_HEAD_RATE) if purring \
+            else (1.0, self.HEAD_RATE)
+        if resting:
+            rate = min(rate, self.REST_RATE)
+        reach *= self.HEAD_MAX
+        self._head += (QPointF(nx * reach, ny * reach) - self._head) * rate
+        self._ears += (self._head - self._ears) * self.EAR_RATE
         self._perk = max(self._perk * 0.8, 1.0 if moved > 1500.0 * self.S else 0.0)
         if self._perk < 0.02:
             self._perk = 0.0
@@ -980,6 +1087,8 @@ class Lumen(QWidget):
         if skin is self.skin:
             return
         self.skin = skin
+        self.hit.set_scale(self.S)       # a cat's body is bigger than a firefly's
+        self._sync_hit()
         self._save()
         self._play("spin", 0.9)          # a little twirl into its new look
         self.update()
@@ -1014,6 +1123,7 @@ class Lumen(QWidget):
     def dispose(self) -> None:
         """The docker is going away: take the sprite with it (in canvas
         mode it lives in the main window, which outlives the docker)."""
+        self._stop_holding()
         for t in (self._frame, self._fidget, self._doze, self._bubble_timer,
                   self._retry, self._relayout, self._idle_timer, self._unfade_timer,
                   self._welcome, self._wander, self._antic_timer, self._chat,
@@ -1068,7 +1178,10 @@ class Lumen(QWidget):
         return QPointF(x, y)
 
     def _clamp_to_canvas(self, pt: QPointF) -> QPointF:
-        cr = self._canvas_rect().adjusted(8, 8, -8, -8)
+        # clear of the canvas's scrollbars (right and bottom), with room
+        # under her paws
+        # (the top: clear of the document tabs, a little room over her ears)
+        cr = self._canvas_rect().adjusted(8, self.TOP_INSET, -self.HOME_INSET, -self.HOME_INSET)
         x = max(cr.left() + self.W / 2, min(pt.x(), cr.right() - self.W / 2))
         y = max(cr.top() + self.H / 2, min(pt.y(), cr.bottom() - self.H / 2))
         return QPointF(x, y)
@@ -1246,7 +1359,7 @@ class Lumen(QWidget):
         self._seen.add(key)                    # no repeat while it's on its way
         self._tip_key = key
         if target is None or not _alive(target):
-            self._then(self.ATTENTION_S, lambda: self._say(text, TIP_SHOW_S))
+            self._then(self.ATTENTION_S, lambda: self._say(text, TIP_SHOW_S, hold=True))
         elif self.canvas_mode:
             self.visiting = True
             self._then(self.ATTENTION_S, lambda: self._visit(target, text))
@@ -1284,7 +1397,7 @@ class Lumen(QWidget):
 
     def _zap_and_say(self, target: QWidget, text: str) -> None:
         if not _alive(target):
-            self._say(text, TIP_SHOW_S)
+            self._say(text, TIP_SHOW_S, hold=True)
             return
         self._glance_at(target)
         try:
@@ -1292,13 +1405,13 @@ class Lumen(QWidget):
             rect = QRect(self._to_parent(rect.topLeft()), rect.size())
             # From the tips of its antennae.
             src = QPointF(self.pos_f.x(), self.pos_f.y() + (self.BODY_DY - 18) * self.S)
-            self.zap.strike(src, rect, self.light_color())
+            self.zap.strike(src, rect, self.light_color(), hold=True)
             self.zap.raise_()
             self.raise_()
             self._sound("zap")
         except Exception:  # pragma: no cover - the words matter more than the zap
             pass
-        self._then(Zap.STRIKE_S, lambda: self._say(text, TIP_SHOW_S))
+        self._then(Zap.STRIKE_S, lambda: self._say(text, TIP_SHOW_S, hold=True))
 
     def next_tip(self) -> None:
         for key in TIP_ORDER:
@@ -1316,7 +1429,7 @@ class Lumen(QWidget):
         self._last_idea = self._clock()
         text = self._idea_bag.pop()
         self._attention("idea")
-        self._then(self.ATTENTION_S, lambda: self._say(text, TIP_SHOW_S))
+        self._then(self.ATTENTION_S, lambda: self._say(text, TIP_SHOW_S, hold=True))
         return True
 
     # -- speaking -------------------------------------------------------------
@@ -1335,13 +1448,26 @@ class Lumen(QWidget):
         if pending and pending[0] == "tip":
             self.tip(pending[1])
 
-    def _say(self, text: str, seconds: float) -> None:
+    def _say(self, text: str, seconds: float, hold: bool = False) -> None:
+        """Speak ``text`` for ``seconds``; ``hold``: until the next click
+        anywhere (at most ``TIP_HOLD_S``), the zap staying lit with it."""
+        self._stop_holding()
+        if hold:
+            self._holding = True
+            self.zap.held = True
+            seconds_shown = seconds
+            seconds = TIP_HOLD_S
+            app = QApplication.instance()
+            if app is not None:
+                app.installEventFilter(self._click_watch)
+        else:
+            seconds_shown = seconds
         if self._tip_key is not None:
             self._tip_key = None               # the tip is out: now it counts
             self._save()
         now = self._clock()
         self._last_spoke = now
-        self._last_stir = max(self._last_stir, now + seconds)
+        self._last_stir = max(self._last_stir, now + seconds_shown)
         self._talk_len = min(1.6, 0.05 * len(text))
         self._talk_until = 0.0
         self._bubble_until = now + seconds
@@ -1352,10 +1478,15 @@ class Lumen(QWidget):
         self._bubble_timer.start(int(seconds * 1000))
         self._wake_frame()
 
+    BUBBLE_GAP = 5          # px between the bubble's tail and the helper
+
     def _show_bubble(self, text: str, pop: bool = False) -> None:
         anchor = QPoint(int(self.pos_f.x()), int(self.pos_f.y()))
+        # just clear of its ears or antennae (or its feet, when it shows below)
+        above = int(-(self.BODY_DY + self.skin.top) * self.S) + self.BUBBLE_GAP
+        below = int((self.BODY_DY + self.skin.bottom) * self.S) + self.BUBBLE_GAP
         self.bubble.show_text(text, anchor, self.light_color(), self._visible_rect(),
-                              gap=int(self.H / 2) - 2, pop=pop)
+                              gap=above, gap_below=below, pop=pop)
 
     def _bubble_done(self) -> None:
         left = self._bubble_until - self._clock()
@@ -1365,6 +1496,7 @@ class Lumen(QWidget):
             self._bubble_timer.start(int(left * 1000) + 30)
             return
         if left <= 0:
+            self._stop_holding()
             self.bubble.hide()
             self._bubble_text = ""
             self.zap.stop()
@@ -1373,9 +1505,35 @@ class Lumen(QWidget):
                 self._go_home(fly=True)
 
     def hide_bubble(self) -> None:
+        self._stop_holding()
+        self.zap.stop()          # the beam goes with its words, never left lit alone
         self.bubble.hide()
         self._bubble_until = 0.0
         self._bubble_text = ""
+
+    def _stop_holding(self) -> None:
+        if self._holding:
+            self._holding = False
+            app = QApplication.instance()
+            if app is not None:
+                app.removeEventFilter(self._click_watch)
+
+    def _clicked_while_holding(self) -> None:
+        """A click anywhere: the held tip has been read. Let the click land
+        first (one click reaches several widgets: act once)."""
+        if self._holding:
+            self._stop_holding()
+            QTimer.singleShot(0, self._tip_read)
+
+    def _tip_read(self) -> None:
+        if not _alive(self):
+            return
+        if not self._bubble_text:
+            self.zap.stop()
+            return
+        self._bubble_until = self._clock()
+        self._bubble_timer.stop()
+        self._bubble_done()
 
     # -- flying to a control and back ---------------------------------------
     def _tip_target(self, key: str) -> Optional[QWidget]:
@@ -1421,7 +1579,7 @@ class Lumen(QWidget):
         try:
             point = self.visit_point(target)
         except Exception:  # pragma: no cover - fall back to talking at home
-            self._say(text, TIP_SHOW_S)
+            self._say(text, TIP_SHOW_S, hold=True)
             return
         self.visiting = True
         self.at_home = False
@@ -1468,6 +1626,12 @@ class Lumen(QWidget):
         """Re-check where it lives; stay, move or hide."""
         if not self.enabled or not _alive(self._docker):
             return
+        if self._drag_from is not None:
+            # Mid-carry (lifting it out of the panel itself makes the panel
+            # relayout): moving its widgets now would take the mouse from
+            # the hit pad and strand the drag. Look again once it's let go.
+            self._relayout.start()
+            return
         self._attach()
         docker_shown = self._docker.isVisible() or not self.canvas_mode
         if not docker_shown:
@@ -1484,7 +1648,9 @@ class Lumen(QWidget):
                 point = self.home_point()
                 fly = not first and self.isVisible() and \
                     (point - self.pos_f).manhattanLength() > 2
-                if fly:
+                if fly and self._heading_to(point):
+                    pass                       # already on its way there
+                elif fly:
                     self._fly_to(point)
                 else:
                     self._flight = None        # an old path is in the old parent's coordinates
@@ -1519,13 +1685,19 @@ class Lumen(QWidget):
         """Panel mode: settle on a perch."""
         self.perch = perch
         target = QPointF(perch.centre)
-        if fly and (target - self.pos_f).manhattanLength() > 2:
+        if fly and self._heading_to(target):
+            pass                    # already on its way: a relayout mustn't restart the trip
+        elif fly and (target - self.pos_f).manhattanLength() > 2:
             self._fly_to(target, then=self._rub)
         else:
             self.pos_f = target
             self._flight = None
             self._place()
         self._show_all()
+
+    def _heading_to(self, point: QPointF) -> bool:
+        return self._flight is not None and \
+            (self._flight[1] - point).manhattanLength() <= 2
 
     def _show_all(self) -> None:
         self.show()
@@ -1547,7 +1719,7 @@ class Lumen(QWidget):
             if point.x() != self.pos_f.x():
                 self._facing = 1.0 if point.x() > self.pos_f.x() else -1.0
             # a new trip ends whatever she was doing where she sat
-            for name in ("bow", "yawn", "groom", "knead", "flop", "touch"):
+            for name in ("bow", "yawn", "groom", "chest", "knead", "flop", "touch"):
                 self._moves.pop(name, None)
             if not pounce and abs(point.y() - self.pos_f.y()) < 24 * self.S:
                 arc = 0.0
@@ -1569,6 +1741,13 @@ class Lumen(QWidget):
                 if delay > 0.0:
                     self._play("crouch", delay)
                     self._leap_due = self._clock() + delay if delay >= 0.3 else None
+        if self._flight is not None:
+            self._restarts += 1
+            if self._restarts in (3, 10, 50) or self._restarts % 200 == 0:
+                LOG.info("helper trip restarted mid-way %d times (canvas=%s, to %d,%d)",
+                         self._restarts, self.canvas_mode, point.x(), point.y())
+        else:
+            self._restarts = 0
         self._flight = (QPointF(self.pos_f), QPointF(point), self._clock() + delay, seconds, then)
         self._arc = arc
         self._last_stir = max(self._last_stir, self._clock() + delay + seconds)
@@ -1583,16 +1762,22 @@ class Lumen(QWidget):
 
     def _sync_hit(self) -> None:
         """The hit pad sits on the body while it rests and is visible."""
+        if self._lifted is not None:
+            return          # carried out of the panel: the pad keeps the mouse where it is
         resting = (self._flight is None and self.isVisible()
                    and self.alpha > 0.5 and not self.drawing and not self._touring)
         if resting:
-            self.hit.move(int(self.pos_f.x() - self.hit.width() / 2),
-                          int(self.pos_f.y() - self.hit.height() / 2
-                              + (self.BODY_DY - 1) * self.S))
+            self.hit.move(self._hit_at())
             self.hit.show()
             self.hit.raise_()
         else:
             self.hit.hide()
+
+    def _hit_at(self) -> QPoint:
+        """Where the hit pad goes: over the skin's body, as drawn."""
+        x0, y0 = self.skin.hit[0], self.skin.hit[1]
+        return QPoint(int(round(self.pos_f.x() + x0 * self.S)),
+                      int(round(self.pos_f.y() + (self.BODY_DY + y0) * self.S)))
 
     def hop_somewhere(self) -> None:
         if self.canvas_mode:
@@ -1639,7 +1824,10 @@ class Lumen(QWidget):
         if m is None:
             return 0.0
         t0, dur, strength = m
-        return _envelope((self._clock() - t0) / dur) * strength
+        t = (self._clock() - t0) / dur
+        if name == "blink":
+            return _blink_shape(t) * strength
+        return _envelope(t) * strength
 
     def _fade_to(self, value: float, seconds: float) -> None:
         self._fade = (self.alpha, float(value), self._clock(), seconds)
@@ -1707,6 +1895,8 @@ class Lumen(QWidget):
             if self.moving():
                 if self.bubble.isVisible():
                     self.bubble.hide()
+                if self.zap.isVisible() and self.zap.done():
+                    self.zap.stop()        # it started from where it stood
             elif not self.bubble.isVisible():
                 self._show_bubble(self._bubble_text, pop=True)
                 if self._talk_until < now and getattr(self, "_talk_len", 0.0):
@@ -1717,9 +1907,12 @@ class Lumen(QWidget):
         if self.bubble.isVisible() and self.bubble.animating():
             self.bubble.update()
         if self.zap.isVisible():
-            if self.zap.done():
+            if not self.zap.done():
+                self.zap.update()
+            elif not self.zap.held:
                 self.zap.hide()
-            else:
+            elif not getattr(self.zap, "_settled_drawn", False):
+                self.zap._settled_drawn = True       # one repaint: the steady glow
                 self.zap.update()
         if self._fade is not None:
             a0, a1, t0, dur = self._fade
@@ -1793,9 +1986,10 @@ class Lumen(QWidget):
     ANTICS = ("spin", "dance", "sneeze", "stretch", "scan", "juggle", "faint")
     # a cat's own: the stretch (a play bow), a yawn, a wash, kneading, a flop
     CAT_ANTICS = ("stretch", "yawn", "groom", "knead", "flop", "stretch", "yawn",
-                  "groom", "sneeze", "scan", "dance")
-    CAT_TRICKS = (("Stretch", "stretch"), ("Yawn", "yawn"), ("Wash", "groom"),
-                  ("Knead", "knead"), ("Flop over", "flop"))
+                  "groom", "chest", "sneeze", "scan", "dance")
+    CAT_TRICKS = (("Walk", "walk"), ("Stretch", "stretch"), ("Yawn", "yawn"),
+                  ("Wash", "groom"), ("Chest wash", "chest"), ("Knead", "knead"),
+                  ("Flop over", "flop"))
     # Big ones cross the canvas or make a scene: canvas only, rarer, and only
     # once the canvas has been quiet a good while.
     STUNTS = ("bounce", "zoomies", "destruct")
@@ -1829,8 +2023,10 @@ class Lumen(QWidget):
         """A little bit of silliness. Returns what it did."""
         cat = not self.skin.flies
         name = name or self._rng.choice(self.CAT_ANTICS if cat else self.ANTICS)
-        if cat and name in ("stretch", "yawn", "groom", "knead", "flop"):
+        if cat and name in ("stretch", "yawn", "groom", "chest", "knead", "flop"):
             self._cat_move(name)
+        elif cat and name == "walk":
+            self._walk_about()
         elif name == "spin":
             self._play("spin", 0.9)
             self._play("hop", 0.7)
@@ -1863,11 +2059,11 @@ class Lumen(QWidget):
             name = "scan"
         return name
 
-    CAT_MOVE_S = dict(bow=2.6, yawn=1.8, groom=3.2, knead=2.4, flop=3.6)
+    CAT_MOVE_S = dict(bow=2.6, yawn=1.8, groom=3.2, chest=2.6, knead=2.4, flop=3.6)
     # moves the skin draws (move name -> what the skin calls it), first wins
     CAT_ACTS = (("touch", "land"), ("crouch", "crouch"), ("flop", "flop"),
                 ("bow", "bow"), ("yawn", "yawn"), ("groom", "groom"),
-                ("knead", "knead"))
+                ("chest", "chest"), ("knead", "knead"))
 
     def _purr(self, left: int = 3) -> None:
         """Purr through a knead: the purr is a short sound, so it repeats
@@ -1908,6 +2104,21 @@ class Lumen(QWidget):
                          pounce=arc >= 40.0, crouch=0.22)   # a pounce, even on level ground
         self.at_home = False
         leg(0)
+
+    def _walk_about(self) -> None:
+        """A walker's stroll: out along the floor, a look round, then back
+        (in the panel: off to another spot)."""
+        if not self.canvas_mode:
+            self.hop_somewhere()
+            return
+        home = self.home_point()
+        side = -1 if self._docker_on_right() else 1
+        out = self._clamp_to_canvas(home + QPointF(side * self._rng.uniform(90.0, 150.0)
+                                                   * self.S, 0))
+        self.at_home = False
+        self._fly_to(out, then=lambda: (self._play("scan", 1.8),
+                                        self._then(2.0, self._wander_home)),
+                     seconds=FLIGHT_S, arc=0.0)
 
     def _zoomies(self) -> None:
         """A few fast laps round its home spot."""
@@ -2235,7 +2446,8 @@ class Lumen(QWidget):
                 if self._rng.random() < 0.5:
                     self._play("twitch", 0.5)
             elif roll < 0.45:
-                self._play("blink", 0.25)
+                # a cat's slow blink (a quick one for the firefly)
+                self._play("blink", 0.25 if self.skin.flies else SLOW_BLINK_S)
             elif roll < 0.75:
                 self._play("flap", 0.7)
             elif roll < 0.92:
@@ -2244,6 +2456,10 @@ class Lumen(QWidget):
                 self._play("blink", 0.25)
                 self._play("brighten", 1.0)
         self._schedule_fidget()
+
+    # a cat's ways to sleep: mostly a loaf, sometimes a crescent, now and
+    # then belly-up
+    NAPS = ("loaf", "loaf", "curl", "curl", "sprawl")
 
     def _check_doze(self) -> None:
         if not self.enabled:
@@ -2259,6 +2475,7 @@ class Lumen(QWidget):
             return
         if idle >= DOZE_AFTER_S and not self.asleep:
             self.asleep = True
+            self._nap = self._rng.choice(self.NAPS)
             self._last_stir = self._clock()
             self._sound("doze")
             self.update()
@@ -2296,6 +2513,9 @@ class Lumen(QWidget):
             self._drag_from = event.pos()
             self._dragged = False
             self._grab = QPointF(self.hit.mapTo(self.parent(), event.pos())) - self.pos_f
+            LOG.info("helper pressed: canvas=%s docked_in=%s flight=%s",
+                     self.canvas_mode, type(self._dock_host()).__name__,
+                     self._flight is not None)
         elif event.button() == Qt.RightButton:
             self._menu(event.globalPos())
 
@@ -2313,14 +2533,57 @@ class Lumen(QWidget):
                 self._later = None
                 self.visiting = False
             self._check_carry_mood()
+            host = self._lifted
+            if host is None and not self.canvas_mode:
+                host = self._lift()
+            if host is not None:
+                # carried over the whole window (the hit pad, which has the
+                # mouse, stays in the panel: map from it)
+                p = QPointF(self.hit.mapTo(host, event.pos())) - (self._grab or QPointF())
+                self._note_swing(p.x())
+                self.pos_f = p
+                self.move(int(p.x() - self.W / 2), int(p.y() - self.H / 2))
+                self.update()
+                return
             p = QPointF(self.hit.mapTo(self.parent(), event.pos())) - (self._grab or QPointF())
             self._note_swing(p.x())
             self.pos_f = self._clamp_to_window(p) if self.canvas_mode else p
             self.move(int(self.pos_f.x() - self.W / 2), int(self.pos_f.y() - self.H / 2))
-            self.hit.move(int(self.pos_f.x() - self.hit.width() / 2),
-                          int(self.pos_f.y() - self.hit.height() / 2
-                              + (self.BODY_DY - 1) * self.S))
+            self.hit.move(self._hit_at())
             self.update()
+
+    def _lift(self) -> Optional[QWidget]:
+        """Picked up in the panel (docked): carry it over the whole window,
+        so it can't vanish behind the panel's edge on its way out. Only
+        the sprite moves up; the hit pad keeps the mouse until it's let
+        go (moving the widget that has the mouse would lose it)."""
+        host = self._dock_host()
+        if host is None:
+            if not self._lift_refused:
+                self._lift_refused = True
+                d = self._docker
+                LOG.info("helper not lifted: floating=%s window=%s",
+                         bool(getattr(d, "isFloating", lambda: None)()),
+                         type(d.window()).__name__ if _alive(d) else None)
+            return None
+        LOG.info("helper lifted out of the panel")
+        self.perch = None
+        self.setParent(host)
+        self._lifted = host
+        self.show()
+        self.raise_()
+        return host
+
+    def _set_down(self) -> None:
+        """Let go after a lift: back into the panel's coordinates, so the
+        usual drop rules (a spot in the panel, or out to the canvas) apply."""
+        host, self._lifted = self._lifted, None
+        at = self._content.mapFrom(host, self.pos_f.toPoint())
+        LOG.info("helper set down at %d,%d (panel coords)", at.x(), at.y())
+        self.setParent(self._content)
+        self.pos_f = QPointF(at)
+        self.move(int(at.x() - self.W / 2), int(at.y() - self.H / 2))
+        self.show()
 
     CARRY_MOOD_S = 2.5     # carried about longer than this, it has feelings
 
@@ -2359,13 +2622,30 @@ class Lumen(QWidget):
             self._play("cry", 1.6)
             self._say(self._rng.choice(("*sniff* ...too high!", "Put me down gently...")), 2.5)
 
+    def _grab_lost(self) -> None:
+        """The hit pad lost the mouse mid-drag: set it down where it is
+        (otherwise it would think it is carried for ever, and fret)."""
+        if not _alive(self) or self._drag_from is None:
+            return
+        LOG.info("helper lost the mouse mid-drag (dragged=%s)", self._dragged)
+        if self._dragged:
+            self._end_drag()
+        else:
+            self._drag_from = None              # just a press: no pet for it
+
     def _release(self, event):
         if event.button() != Qt.LeftButton or self._drag_from is None:
             return
+        self._end_drag()
+
+    def _end_drag(self) -> None:
         self._drag_from = None
+        self._lift_refused = False
         if self._dragged:
             self._dragged = False
             self._swing_from = None
+            if self._lifted is not None:
+                self._set_down()
             self._last_activity = self._clock()
             self._wake_frame()                   # limbs settle back down
             self._end_carry_mood()
@@ -2436,7 +2716,8 @@ class Lumen(QWidget):
                 continue
             tricks.addAction(label, lambda n=name: self.antic(n))
         if not self.canvas_mode:
-            menu.addAction("Fly somewhere else", self.hop_somewhere)
+            menu.addAction("Fly somewhere else" if self.skin.flies else "Go somewhere else",
+                           self.hop_somewhere)
             if self._panel_home and self._dock_host() is not None:
                 menu.addAction("Out to the canvas", self._live_on_canvas)
         else:
@@ -2444,6 +2725,13 @@ class Lumen(QWidget):
                 QPointF(self._docker_rect().center())))
             if self._home_frac is not None:
                 menu.addAction("Back to the corner", self._back_to_corner)
+        helpers = menu.addMenu("Change helper")
+        helpers.setStyleSheet(MENU_QSS)
+        for sk in mascot_skins.choices():
+            label = sk.name + (": " + sk.blurb[0].lower() + sk.blurb[1:] if sk.blurb else "")
+            act = helpers.addAction(label, lambda k=sk.key: self._skin_from_menu(k))
+            act.setCheckable(True)
+            act.setChecked(sk.key == self.skin.key)
         menu.addSeparator()
         chat = menu.addAction("Chatty")
         chat.setCheckable(True)
@@ -2456,6 +2744,13 @@ class Lumen(QWidget):
         menu.addAction("Hide %s" % self.skin.name, self._hide_from_menu)
         menu.exec_(pos)
         menu.deleteLater()
+
+    def _skin_from_menu(self, key: str) -> None:
+        self.set_skin(key)
+        # the Settings panel shows the helper's look: bring it up to date
+        sync = getattr(self._docker, "_sync_settings_panel", None)
+        if callable(sync):
+            QTimer.singleShot(0, sync)
 
     def _live_in_panel(self, drop: QPointF) -> bool:
         """Dropped on the docker: move in, panel-sized, on the free spot
@@ -2692,7 +2987,8 @@ class Lumen(QWidget):
             carried=self._carried, swing=self._swing, facing=facing,
             head_x=self._head.x(), head_y=self._head.y(),
             ear_x=self._ears.x(), perk=self._perk,
-            act=act, act_p=act_p, trot=1.0 if (walk and self._trot) else 0.0)
+            act=act, act_p=act_p, trot=1.0 if (walk and self._trot) else 0.0,
+            nap=self._nap)
         self.skin.draw(p, pose)
         prop = self.look().get("prop", "none")
         if prop != "none":

@@ -65,7 +65,9 @@ switched on and off](images/lumina_demo.gif)
 - **A helper** — Lumen the firefly or Luna the ragdoll moon cat lives in the
   canvas corner, points at what a tip means, offers lighting ideas and a
   joke, does tricks, and fades while you paint. Luna walks, trots and
-  pounces, stretches, yawns, washes, and kneads and purrs when you pet her.
+  pounces, stretches, yawns, washes, flops over with her tail curled round,
+  and kneads and purrs when you pet her; her soft eyes and face follow what
+  she watches.
   Pick a size, an accessory and a gender in Settings; drag it into the panel
   to keep it there. [Watch the helpers](https://youtube.com/shorts/2dvIoHAaGX4).
 - **Right-click shortcuts** — the eyedropper, copy / paste hex, undo / redo,

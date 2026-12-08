@@ -321,6 +321,38 @@ def test_home_is_the_canvas_corner_by_the_docker(side):
 
 
 @requires_qt
+def test_a_held_tip_beam_never_stays_lit_on_its_own():
+    """The beam goes with its words: put the tip away any other way (a
+    move, a pick-up, settings) and no stray arc is left in the panel."""
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    clock.t += 100
+    assert g.tip("lamp") is True
+    _settle(g, clock, 3.0)
+    assert g.bubble.isVisible() and g.zap.isVisible() and g.zap.held
+    g.hide_bubble()
+    _settle(g, clock, 0.5)
+    assert not g.zap.isVisible() and not g.zap.held
+    g._tip_read()                                   # (a late click: nothing left to do)
+    assert not g.zap.isVisible()
+
+
+@requires_qt
+def test_a_dragged_home_keeps_her_paws_clear_of_the_scrollbars():
+    from PyQt5.QtCore import QPointF
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    cr = g._canvas_rect()
+    pt = g._clamp_to_canvas(QPointF(cr.right() + 500, cr.bottom() + 500))
+    assert cr.bottom() - (pt.y() + g.H / 2) >= g.HOME_INSET - 1
+    assert cr.right() - (pt.x() + g.W / 2) >= g.HOME_INSET - 1
+    top = g._clamp_to_canvas(QPointF(cr.left() - 500, cr.top() - 500))
+    assert (top.y() - g.H / 2) - cr.top() >= g.TOP_INSET - 1    # ears clear of the tabs
+
+
+@requires_qt
 def test_a_tip_flies_to_its_control_then_home():
     from PyQt5.QtCore import QPoint
     clock = Clock()
@@ -341,9 +373,26 @@ def test_a_tip_flies_to_its_control_then_home():
     lamps = d.light_type_row
     lamp_y = lamps.mapTo(win, QPoint(0, lamps.height() // 2)).y()
     assert abs(g.pos_f.y() - lamp_y) < 80
-    clock.t += 30
-    g._bubble_done()
+    # It stays, pointing, with the ring lit, until something is clicked...
+    _settle(g, clock, 30.0)
+    assert g.visiting and g.bubble.isVisible() and g.zap.isVisible() and g.zap.held
+    assert not g.animating()                       # ...holding still: no repaints
+    from PyQt5.QtGui import QImage
+    img = QImage(g.zap.size(), QImage.Format_ARGB32)
+    img.fill(0)
+    g.zap.render(img)                              # the steady glow is really drawn
+    lit = sum(1 for y in range(0, img.height(), 2) for x in range(0, img.width(), 2)
+              if (img.pixel(x, y) >> 24) > 40)
+    assert lit > 30
+    from PyQt5.QtCore import QEvent, QPointF, Qt
+    from PyQt5.QtGui import QMouseEvent
+    from PyQt5.QtWidgets import QApplication
+    press = QMouseEvent(QEvent.MouseButtonPress, QPointF(5, 5), Qt.LeftButton,
+                        Qt.LeftButton, Qt.NoModifier)
+    QApplication.sendEvent(d._sphere, press)       # a click anywhere (it still lands)
+    QApplication.processEvents()
     _settle(g, clock, 1.5)
+    assert not g.bubble.isVisible() and not g.zap.isVisible()
     assert not g.visiting and g.at_home
     assert (g.pos_f - home).manhattanLength() < 2
 
@@ -1112,7 +1161,192 @@ def test_right_click_on_lumen_opens_only_its_own_menu():
     assert ev.isAccepted()
 
 
+@requires_qt
+def test_the_helpers_menu_switches_helper_and_offers_luna_a_walk(monkeypatch):
+    import Lumina.mascot as M
+    from PyQt5.QtCore import QPoint
+    from Lumina import mascot_skins
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    shown = []
+    monkeypatch.setattr(M.QMenu, "exec_", lambda self, *a: shown.append(self))
+
+    def sub(menu, title):
+        return next(a.menu() for a in menu.actions() if a.text() == title)
+    try:
+        g._menu(QPoint(0, 0))
+        helpers = sub(shown[-1], "Change helper")
+        names = {a.text().split(":")[0]: a for a in helpers.actions()}
+        assert set(names) == {"Lumen", "Luna"} and names["Lumen"].isChecked()
+        assert "Walk" not in [a.text() for a in sub(shown[-1], "Do a trick").actions()]
+        names["Luna"].trigger()
+        assert g.skin.key == "luna"
+        g._menu(QPoint(0, 0))
+        tricks = [a.text() for a in sub(shown[-1], "Do a trick").actions()]
+        assert tricks[0] == "Walk"
+        sub(shown[-1], "Change helper").actions()[0].trigger()       # and back
+        assert g.skin.key == "lumen"
+    finally:
+        g.skin = mascot_skins.get("lumen")
+
+
+@requires_qt
+def test_luna_walks_out_along_the_floor_and_home_again():
+    from Lumina import mascot_skins
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g.skin = mascot_skins.get("luna")
+    try:
+        _settle(g, clock, 0.5)
+        home = g.home_point()
+        assert g.antic("walk") == "walk"
+        start, end = g._flight[0], g._flight[1]
+        assert end.y() == start.y() and abs(end.x() - start.x()) > 60 * g.S    # level: a walk
+        assert "crouch" not in g._moves                                      # not a pounce
+        _settle(g, clock, 12.0)
+        assert g._flight is None and (g.pos_f - home).manhattanLength() < 2
+    finally:
+        g.skin = mascot_skins.get("lumen")
+
+
+@requires_qt
+@pytest.mark.parametrize("key", ["lumen", "luna"])
+def test_the_whole_helper_catches_clicks_and_its_bubble_sits_close(key):
+    from PyQt5.QtCore import QPoint
+    from Lumina import mascot_skins
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g.set_skin(key)
+    try:
+        _settle(g, clock, 1.5)
+        g._sync_hit()
+        sk = g.skin
+        pad = g.hit.geometry()
+        # the pad covers the body as drawn: head to paws
+        for y in (sk.hit[1] + 1, 0.0, sk.hit[3] - 1):
+            at = QPoint(int(g.pos_f.x()), int(g.pos_f.y() + (g.BODY_DY + y) * g.S))
+            assert pad.contains(at), (y, pad, at)
+        if key == "luna":                      # below her head: her body and paws
+            assert pad.bottom() >= g.pos_f.y() + (g.BODY_DY + 20) * g.S
+        g._say("A tip about the sphere.", 3.0)
+        assert g.bubble.isVisible()
+        b = g.bubble.geometry()
+        assert b.bottom() < g.pos_f.y()        # above: just clear of its ears or antennae
+        top = g.pos_f.y() + (g.BODY_DY + sk.top) * g.S
+        assert top - g.BUBBLE_GAP - 3 <= b.bottom() <= top
+        assert g.bubble._font.pixelSize() >= 14
+    finally:
+        g.set_skin("lumen")
+
+
 # -- dropping it into the panel and back out -------------------------------------
+
+@requires_qt
+def test_the_panel_relayouting_mid_carry_does_not_strand_the_drag():
+    """Lifting it out of the panel makes the panel relayout; that used to
+    move the hit pad (losing the mouse), so it was carried for ever."""
+    from PyQt5.QtCore import QEvent, QPoint, QPointF, Qt
+    from PyQt5.QtGui import QMouseEvent
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+
+    def ev(kind, local):
+        return QMouseEvent(kind, QPointF(local), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+    g._live_in_panel(QPointF(_docker_rect_in(win, d).center()))
+    _settle(g, clock, 2.0)
+    grab = g.hit.rect().center()
+    out = QPoint(-int(g.pos_f.x()) - 80, 0)
+    g._press(ev(QEvent.MouseButtonPress, grab))
+    g._drag(ev(QEvent.MouseMove, grab + out))
+    pad_parent = g.hit.parent()
+    g.reperch()                                   # what the relayout timer would run
+    assert g.hit.parent() is pad_parent and g.hit.isVisible() and g._lifted is not None
+    assert g._relayout.isActive()                 # ...it waits for the drop instead
+    g._release(ev(QEvent.MouseButtonRelease, grab + out))
+    assert g.canvas_mode and g._drag_from is None and g._lifted is None
+    _settle(g, clock, 1.0)
+    assert g.hit.isVisible()                      # it can be picked up again
+    g._back_to_corner()
+
+
+@requires_qt
+@pytest.mark.parametrize("skin", ["lumen", "luna"])
+def test_relayouts_during_a_trip_do_not_restart_it(skin):
+    """A panel that keeps relayouting while it travels home (each relayout
+    re-perching) must not start the trip over every time: it got stuck
+    crouching or flying in place, never landing."""
+    from PyQt5.QtCore import QPointF
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g.set_skin(skin)
+    g._live_on_canvas()
+    _settle(g, clock, 2.0)
+    g._live_in_panel(QPointF(_docker_rect_in(win, d).center()))
+    assert g._flight is not None
+    for _ in range(200):                     # a relayout every 0.12 s, for 24 s
+        clock.t += 0.12
+        g._tick()
+        g.reperch()
+        if g._flight is None:
+            break
+    assert g._flight is None and g.perch is not None
+    assert (g.pos_f - QPointF(g.perch.centre)).manhattanLength() <= 2
+    g._back_to_corner()
+
+
+@requires_qt
+def test_a_drag_whose_mouse_is_lost_is_set_down_not_carried_for_ever():
+    from PyQt5.QtCore import QEvent, QPoint, QPointF, Qt
+    from PyQt5.QtGui import QMouseEvent
+    from PyQt5.QtWidgets import QApplication
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+
+    def ev(kind, local):
+        return QMouseEvent(kind, QPointF(local), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+    c = g.hit.rect().center()
+    g._press(ev(QEvent.MouseButtonPress, c))
+    g._drag(ev(QEvent.MouseMove, c + QPoint(-40, -20)))
+    assert g._dragged
+    g.hit.hide()                                  # the pad lost the mouse
+    QApplication.processEvents()
+    assert g._drag_from is None and not g._dragged
+    clock.t += 5.0
+    g._tick()
+    assert g._carry_mood is None                  # no fretting about being held
+
+
+@requires_qt
+def test_carried_out_of_the_panel_and_back_in_it_stays_in_the_panel():
+    from PyQt5.QtCore import QEvent, QPoint, QPointF, Qt
+    from PyQt5.QtGui import QMouseEvent
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+
+    def ev(kind, local):
+        return QMouseEvent(kind, QPointF(local), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+    g._live_in_panel(QPointF(_docker_rect_in(win, d).center()))
+    _settle(g, clock, 2.0)
+    assert not g.canvas_mode
+    grab = g.hit.rect().center()
+    out = QPoint(-int(g.pos_f.x()) - 80, 0)
+    g._press(ev(QEvent.MouseButtonPress, grab))
+    g._drag(ev(QEvent.MouseMove, grab + out))          # out past the edge...
+    assert g.parent() is win and g.isVisible()
+    g._drag(ev(QEvent.MouseMove, grab + QPoint(3, 6)))  # ...and back in
+    g._release(ev(QEvent.MouseButtonRelease, grab + QPoint(3, 6)))
+    assert not g.canvas_mode and g.parent() is g._content and g._lifted is None
+    _settle(g, clock, 2.0)
+    assert g.isVisible() and g.perch is not None
+    g._back_to_corner()
+
 
 @requires_qt
 def test_drop_it_on_the_docker_and_it_lives_in_the_panel_then_drag_it_out():
@@ -1144,6 +1378,9 @@ def test_drop_it_on_the_docker_and_it_lives_in_the_panel_then_drag_it_out():
     out = QPoint(-int(g.pos_f.x()) - 80, 0)      # past the panel's left edge
     g._press(ev(QEvent.MouseButtonPress, grab))
     g._drag(ev(QEvent.MouseMove, grab + out))
+    # carried over the window, not clipped by the panel on the way out
+    assert g.parent() is win and g.isVisible() and g.hit.parent() is g._content
+    assert not _docker_rect_in(win, d).contains(g.pos_f.toPoint())
     g._release(ev(QEvent.MouseButtonRelease, grab + out))
     assert g.canvas_mode and g.parent() is win and g.S == pytest.approx(g.CANVAS_SCALE)
     central = win.centralWidget()
@@ -1544,6 +1781,71 @@ def test_carried_too_long_it_gets_happy_or_cries():
 
 
 @requires_qt
+def test_eyes_then_head_then_ears_then_an_easy_rest():
+    """Eyes at once, the head 2-3 frames behind (at most ~25 degrees), the
+    ears behind the head; pointer still, back to rest over ~1.5 s."""
+    import Lumina.mascot as M
+    from PyQt5.QtCore import QPoint
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    real = M.QCursor
+
+    class _Cursor:
+        at = QPoint(0, 0)
+
+        @classmethod
+        def pos(cls):
+            return cls.at
+    M.QCursor = _Cursor
+    try:
+        centre = g.mapToGlobal(g.rect().center())
+        _Cursor.at = centre + QPoint(-900, 0)
+        g._follow_pointer()
+        assert g._gaze.x() < -0.6 * g.GAZE_RX                # the eyes: straight away
+        for _ in range(3):
+            g._follow_pointer()
+        assert g._head.x() < -0.4 * g.HEAD_MAX               # the head: soon after
+        assert abs(g._ears.x()) < abs(g._head.x())           # the ears trail it
+        for _ in range(40):
+            g._follow_pointer()
+        assert abs(g._head.x()) <= g.HEAD_MAX + 1e-6         # never past ~25 degrees
+        assert g.HEAD_MAX == pytest.approx(25.0 / 35.0, abs=0.02)
+        turned = g._head.x()
+        clock.t += M.GAZE_IDLE_S + 0.1                        # the pointer rests
+        for _ in range(int(0.75 / (M.GAZE_MS / 1000.0))):     # half way through
+            g._follow_pointer()
+        assert abs(g._head.x()) < abs(turned)                # on its way back...
+        assert abs(g._head.x()) > 0.02                       # still easing, not snapped
+        for _ in range(int(0.75 / (M.GAZE_MS / 1000.0))):     # ...and done by ~1.5 s
+            g._follow_pointer()
+        assert abs(g._head.x()) < 0.1 * abs(turned)
+    finally:
+        M.QCursor = real
+
+
+@requires_qt
+def test_luna_flops_over_onto_her_side_and_gets_back_up():
+    _app()
+    from PyQt5.QtGui import QColor
+    from Lumina.mascot_skins import LunaSkin, Pose
+    luna = LunaSkin()
+
+    def at(p_):
+        return Pose(light=QColor("#ffd27f"), act="flop", act_p=p_, stir=1.0)
+    assert not luna.side_on(at(0.02))                        # leaning over from the sit
+    assert luna.side_on(at(0.5))                             # down on her side
+    rig = luna._side_rig(at(0.5))
+    bx, by, brx, bry, _rot = rig["body"]
+    assert by + bry > luna.GROUND - 1.0                      # lying on the floor
+    assert rig["face"]["happy"] > 0.9                        # content, eyes squeezed
+    assert rig["face"]["soft_mouth"] > 0.9                   # a relaxed mouth, not the smile
+    assert rig["head"][2] > 30.0                             # head tipped, a cheek to the floor
+    assert 0.0 < rig["face"]["three_q"] < 1.0                # turned partway toward us
+    assert not luna.side_on(at(0.97))                        # back up, sitting
+
+
+@requires_qt
 def test_its_eyes_follow_the_pointer():
     import Lumina.mascot as M
     from PyQt5.QtCore import QPoint
@@ -1637,8 +1939,20 @@ def test_luna_stays_inside_her_sprite_through_every_move():
         "held still": [dict(carried=1.0, stir=1.0)] * 40,
         "walks": [dict(walk=1.0 + 0.3 * i, stir=1.0) for i in range(40)],
         "trots": [dict(walk=1.0 + 0.3 * i, trot=1.0, stir=1.0) for i in range(40)],
+        # curled and belly-up, long enough for a twitch of each kind
+        "curls up": [{}] * 3 + [dict(asleep=True, nap="curl")] * 420,
+        "sprawls": [{}] * 3 + [dict(asleep=True, nap="sprawl")] * 420,
+        "wakes from a sprawl": [dict(asleep=True, nap="sprawl")] * 30 + [dict(nap="sprawl")] * 20,
     }
-    for act, frames in (("bow", 78), ("yawn", 54), ("groom", 96), ("knead", 60),
+    # woken straight into a move, or picked up, while the nap still eases out
+    for nap in ("curl", "sprawl"):
+        for act in ("knead", "flop", "groom", "chest", "yawn"):
+            runs["%s, woken to %s" % (nap, act)] = (
+                [dict(asleep=True, nap=nap)] * 12
+                + [dict(nap=nap, act=act, act_p=i / 23.0, stir=1.0) for i in range(24)])
+        runs["%s, picked up" % nap] = ([dict(asleep=True, nap=nap)] * 12
+                                       + [dict(nap=nap, carried=1.0)] * 20)
+    for act, frames in (("bow", 78), ("yawn", 54), ("groom", 96), ("chest", 78), ("knead", 60),
                         ("flop", 108), ("crouch", 15), ("air", 21), ("land", 12)):
         runs[act] = [dict(act=act, act_p=i / (frames - 1), stir=1.0, facing=(-1) ** i)
                      for i in range(frames)]
@@ -1702,7 +2016,7 @@ def test_luna_crouches_then_leaps_then_lands_front_paws_first():
 
 
 @requires_qt
-@pytest.mark.parametrize("name", ["stretch", "yawn", "groom", "knead", "flop"])
+@pytest.mark.parametrize("name", ["stretch", "yawn", "groom", "chest", "knead", "flop"])
 def test_lunas_own_moves_play_draw_and_end(name):
     from Lumina import mascot_skins
     clock = Clock()
@@ -1718,7 +2032,7 @@ def test_lunas_own_moves_play_draw_and_end(name):
             clock.t += 0.1
             g._tick()
             g.grab()
-        assert not set(g._moves) & {"bow", "yawn", "groom", "knead", "flop"}
+        assert not set(g._moves) & {"bow", "yawn", "groom", "chest", "knead", "flop"}
     finally:
         g.skin = mascot_skins.get("lumen")
 
@@ -1733,7 +2047,8 @@ def test_luna_kneads_when_petted_and_has_her_own_tricks():
     try:
         g.pet()
         assert "knead" in g._moves and "hop" not in g._moves
-        assert {n for _l, n in g.CAT_TRICKS} == {"stretch", "yawn", "groom", "knead", "flop"}
+        assert {n for _l, n in g.CAT_TRICKS} == {"walk", "stretch", "yawn", "groom", "chest",
+                                                 "knead", "flop"}
     finally:
         g.skin = mascot_skins.get("lumen")
 
@@ -1753,6 +2068,124 @@ def test_luna_yawns_before_she_dozes_off():
         assert g.asleep
     finally:
         g.asleep = False
+        g.skin = mascot_skins.get("lumen")
+
+
+@requires_qt
+def test_luna_sleeps_as_a_loaf_a_crescent_or_belly_up():
+    import random
+    from Lumina import mascot, mascot_skins
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g.skin = mascot_skins.get("luna")
+    g._rng = random.Random(7)                   # the same naps every run
+    seen = set()
+    try:
+        for _ in range(30):
+            g.asleep = False
+            g._moves.clear()
+            g._later = None
+            clock.t += mascot.DOZE_AFTER_S + 1
+            g._check_doze()                     # the yawn...
+            _settle(g, clock, 2.0)              # ...then asleep, one way or another
+            assert g.asleep
+            seen.add(g._nap)
+            g.grab()
+        assert seen == {"loaf", "curl", "sprawl"}
+    finally:
+        g.asleep = False
+        g.skin = mascot_skins.get("lumen")
+
+
+def test_luna_twitches_now_and_then_in_her_sleep():
+    """A whisker, the toe beans or an ear, a few seconds apart; still between."""
+    from Lumina import mascot_skins as MS
+    luna = MS.LunaSkin()
+    kinds, still = set(), 0
+    for i in range(int(3 * MS.LunaSkin.DREAM_S * 30)):
+        rig = luna._front_rig(MS.Pose(now=i / 30.0, asleep=True, nap="sprawl"))
+        face = rig["face"]
+        if abs(face.get("whisker", 0.0)) > 0.1:
+            kinds.add("whisker")
+        elif any(abs(s - base[2]) > 0.1 for (_x, _y, s), base in
+                 zip(rig["paws"], MS.LunaSkin.SPRAWL_PAWS)):
+            kinds.add("toes")
+        elif face.get("twitch", 0.0) > 0.1:
+            kinds.add("ear")
+        else:
+            still += 1
+    assert kinds == {"whisker", "toes", "ear"}
+    assert still > 0.7 * 3 * MS.LunaSkin.DREAM_S * 30      # mostly she just sleeps
+
+
+@requires_qt
+def test_petting_luna_awake_from_a_curl_or_a_sprawl():
+    from Lumina import mascot_skins
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g.skin = mascot_skins.get("luna")
+    try:
+        for nap in ("curl", "sprawl"):
+            g.asleep, g._nap = True, nap
+            for _ in range(10):                 # the nap eased fully in
+                clock.t += 0.05
+                g.grab()
+            g.pet()                             # wakes her: she kneads
+            assert not g.asleep and "knead" in g._moves
+            for _ in range(10):
+                clock.t += 0.05
+                g._tick()
+                g.grab()
+            g._moves.clear()
+    finally:
+        g.asleep = False
+        g.skin = mascot_skins.get("lumen")
+
+
+@requires_qt
+def test_purring_slows_lunas_head():
+    import Lumina.mascot as M
+    from Lumina import mascot_skins
+    from PyQt5.QtCore import QPoint
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g.skin = mascot_skins.get("luna")
+    real = M.QCursor
+
+    class _Cursor:
+        at = QPoint(0, 0)
+
+        @classmethod
+        def pos(cls):
+            return cls.at
+    M.QCursor = _Cursor
+    try:
+        centre = g.mapToGlobal(QPoint(int(g.W / 2), int(g.H / 2 + (g.BODY_DY - 4) * g.S)))
+        _Cursor.at = centre + QPoint(int(-400 * g.S), 0)     # well off to one side
+
+        def turn(purring):
+            g._head = M.QPointF(0, 0)
+            g._gaze = M.QPointF(0, 0)
+            g._moves.pop("knead", None)
+            if purring:
+                g._play("knead", 100.0)
+            for _ in range(4):
+                g._follow_pointer()
+            soon = g._head.x()
+            for _ in range(60):
+                g._follow_pointer()
+            return soon, g._head.x()
+        soon, full = turn(False)
+        soon_p, full_p = turn(True)
+        assert full < -0.5                                   # awake: a good look
+        assert abs(full_p) == pytest.approx(0.4 * abs(full), rel=0.05)   # purring: 60% less
+        assert abs(soon_p) < 0.5 * abs(soon)                 # ...and slower to turn
+    finally:
+        M.QCursor = real
+        g._moves.pop("knead", None)
         g.skin = mascot_skins.get("lumen")
 
 
@@ -1781,3 +2214,94 @@ def test_a_glance_moves_the_eyes_but_not_the_head():
         assert abs(g._head.x()) < 1e-6                       # the head did not
     finally:
         M.QCursor = real
+
+
+def test_a_slow_blink_closes_over_7_frames_holds_4_then_opens_over_10():
+    from Lumina import mascot
+    f = mascot.FRAME_MS / 1000.0
+    s = mascot.SLOW_BLINK_S
+    assert s == pytest.approx(21 * f)
+
+    def at(frames):
+        return mascot._blink_shape(frames * f / s)
+    assert at(0) == 0.0 and 0.0 < at(3) < 1.0
+    assert at(7) == pytest.approx(1.0)
+    assert all(at(n) == 1.0 for n in (7.5, 9, 10.9))        # held shut
+    assert 0.0 < at(15) < 1.0 and at(21) == 0.0
+    # it opens more gently than it closed: 3.5 frames in, closing is half
+    # done, opening has barely begun
+    assert at(3.5) == pytest.approx(0.5) and at(11 + 3.5) > 0.6
+
+
+@requires_qt
+def test_lunas_eyes_are_big_soft_and_youthful():
+    _app()
+    from Lumina.mascot_skins import LunaSkin
+    luna = LunaSkin()
+    k = luna.EYE_LOOK
+    assert luna.eye_y > -4.0                                # below the head's midline
+    assert k["round"] >= 0.8 and k["ry"] >= k["rx"]         # large, round / soft-oval
+    assert k["iris"] >= 0.95                                # no white ring round the iris
+    assert 0.0 < k["lid_clip"] <= 0.1                       # the lid just touches its top
+    assert k["pupil"] >= 0.65 and k["pupil_aspect"] >= 0.8  # a large, soft pupil, not a slit
+    assert "lash" in k and k["lash"] != (70, 50, 46)        # a soft lid curve, not a dark liner
+    assert 0.20 <= k["travel"] <= 0.25 and 0.15 <= k["glint_follow"] <= 0.20   # never cross-eyed
+    assert luna.eye_r > k["rx"]                             # glasses go round the eyes
+
+    def mid_y(c):
+        a, c1, c2, b = c
+        return 0.125 * a.y() + 0.375 * c1.y() + 0.375 * c2.y() + 0.125 * b.y()
+    args = (k["rx"], k["ry"])
+    # the lid's crest really does cover 15-20 % of the iris (open, at rest)
+    up, _lo = luna._lid_curves(*args, 0.0, 0.0, 1.0, k["round"])
+    ri = k["iris"] * k["rx"]
+    iris_top = -k["ry"] + (1.0 - 2.0 * k["lid_clip"]) * ri - ri
+    assert 0.0 < (mid_y(up) - iris_top) / (2 * ri) <= 0.1
+    up0, lo0 = luna._lid_curves(*args, 0.0, 0.0, 1.0, 1.0)
+    up1, lo1 = luna._lid_curves(*args, 1.0, 0.0, 1.0, 1.0)
+    assert mid_y(up0) < 0 < mid_y(lo0)                       # open
+    assert mid_y(up1) == pytest.approx(mid_y(lo1[::-1]))     # shut: the lids meet...
+    assert mid_y(lo1) < mid_y(lo0)                           # ...on a shallow curve, not a U
+    upc, _ = luna._lid_curves(*args, 0.0, 0.0, 1.08, 1.0)
+    assert mid_y(upc) < mid_y(up0)                           # curious: wider
+    _, los = luna._lid_curves(*args, 0.0, 0.55, 1.0, 1.0)
+    assert mid_y(los) < mid_y(lo0)                           # happy: the lower lid lifts
+
+
+def _eye_pixels(pose_kw, look_x=0.0, look_y=0.0):
+    """Luna's right eye, drawn big: its pixels."""
+    from PyQt5.QtGui import QColor, QImage, QPainter
+    from Lumina.mascot_skins import LunaSkin, Pose
+    luna = LunaSkin()
+    S = 16
+    img = QImage(12 * S, 12 * S, QImage.Format_ARGB32)
+    img.fill(0)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.scale(S, S)
+    p.translate(6 - luna.eye_dx, 6 - luna.eye_y)
+    luna._open_eye(p, luna.eye_dx, luna.eye_y, 1, look_x, look_y,
+                   Pose(light=QColor("#ffd27f"), **pose_kw))
+    p.end()
+    return [QColor(img.pixel(x, y)) for y in range(0, img.height(), 2)
+            for x in range(0, img.width(), 2) if (img.pixel(x, y) >> 24) > 250]
+
+
+@requires_qt
+def test_lunas_eyes_stay_nestled_in_the_lids_wherever_she_looks():
+    """The iris is always framed by the lids: no blank white of the eye,
+    ahead or looking aside (only the catchlights are white)."""
+    _app()
+    from Lumina.mascot_skins import LunaSkin
+    sclera = LunaSkin.EYE_LOOK["sclera"]
+    for lx, ly in ((0.0, 0.0), (1.6, 0.0), (-1.6, 0.0), (0.0, 1.1), (0.0, -1.1)):
+        px = _eye_pixels({}, look_x=lx, look_y=ly)
+        blue = [c for c in px if c.blue() > c.red() + 40]
+        dark = [c for c in px if max(c.red(), c.green(), c.blue()) < 70]
+        bare = [c for c in px if all(abs(v - w) <= 3 for v, w in
+                                     zip((c.red(), c.green(), c.blue()), sclera))]
+        assert len(blue) > 0.25 * len(px), (lx, ly)           # mostly blue iris
+        assert len(dark) > 0.15 * len(px), (lx, ly)           # a large pupil
+        assert len(bare) < 0.02 * len(px), (lx, ly)           # no blank white showing
+
+
