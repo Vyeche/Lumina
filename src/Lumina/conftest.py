@@ -51,3 +51,19 @@ def _fail_on_slot_exceptions():
         errors = list(_slot_errors)
         _slot_errors.clear()
         pytest.fail("exception in a Qt callback:\n" + "\n".join(errors), pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def _silent_sounds(monkeypatch):
+    """No test may play a real sound: Lumen and the panel's click sounds go
+    to the desktop's speakers otherwise (paplay / winsound / afplay)."""
+    try:
+        import Lumina.lumen_sound as snd
+    except ImportError:
+        try:
+            import lumen_sound as snd
+        except ImportError:
+            yield
+            return
+    monkeypatch.setattr(snd, "_player", lambda: None)
+    yield

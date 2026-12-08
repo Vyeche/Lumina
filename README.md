@@ -62,6 +62,13 @@ switched on and off](images/lumina_demo.gif)
   time Krita opens; light direction, highlight size, render quality, sticky
   distance and a compact mode live under the gear. After an update, values you
   never changed move to the new defaults; your own stay as you set them.
+- **A helper** — Lumen the firefly or Luna the ragdoll moon cat lives in the
+  canvas corner, points at what a tip means, offers lighting ideas and a
+  joke, does tricks, and fades while you paint. Pick a size, an accessory and
+  a gender in Settings; drag it into the panel to keep it there.
+- **Right-click shortcuts** — the eyedropper, copy / paste hex, undo / redo,
+  lamps, presets, quick switches and reset, from anywhere on the panel; soft
+  click sounds with a ripple (switch them off in Settings).
 - **Responsive** — the full-quality sphere renders in the background, so
   sliders and animations never stall, and a colour change redraws about three
   times faster than before (bit-identical output).
@@ -133,6 +140,10 @@ src/Lumina/
   color_engine.py          Pure-Python shading engine (no Qt, no Krita)
   color_processor.py       Adapter between the engine and Krita/Qt
   color_controls.py        Sliders, buttons, lemon sampler, recent picks, settings panel
+  mascot.py                The helper's behaviour: tips, wandering, tricks, menu
+  mascot_skins.py          How each helper looks (Lumen, Luna); add new ones here
+  mascot_props.py          Accessories a helper can wear
+  lumen_sound.py           The helper's and the panel's soft sounds (synthesised)
   derivation.py            Light / shadow derivation and the OKLCH slider maths
   test_shading.py          Smoke tests (needs PyQt5, no Krita)
   test_shading_standalone.py  Engine tests, run from the repository root

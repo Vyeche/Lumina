@@ -37,7 +37,8 @@ from PyQt5.QtGui import (QColor, QCursor, QPainter, QLinearGradient, QPixmap, QI
                          QPalette)
 from PyQt5.QtWidgets import (
     QAbstractButton, QApplication, QDockWidget, QWidget, QVBoxLayout, QGridLayout,
-    QHBoxLayout, QLabel, QLineEdit, QPushButton, QFrame, QSizePolicy, QLayout, QScrollArea
+    QHBoxLayout, QLabel, QLineEdit, QPushButton, QFrame, QSizePolicy, QLayout, QScrollArea,
+    QMenu, QAction, QActionGroup
 )
 
 # `krita` provides the docker-factory registration API (Krita, DockWidgetFactory,
@@ -62,6 +63,8 @@ from .color_controls import (Accent, ColorSampler, ColorSlider,
                              KnobRipple, SparkleBurst, SweatEmitter,
                              TypedReadout, _flash_clamped, run_later)
 from .tooltip import set_tooltip as _set_tooltip
+from .mascot import MENU_QSS, Lumen
+from .lumen_sound import Sounds
 from .derivation import derive as derive_targets
 from .derivation import cusp as _hue_cusp, from_slider as _lch_to_rgb, to_slider as _rgb_to_lch
 from .tooltip import TOOLTIP_BG, TOOLTIP_FG, TOOLTIP_BORDER
@@ -124,7 +127,7 @@ SAVE_DEBOUNCE_MS = 2000
 # Plugin version, logged at startup with the loaded module path so stale or
 # half-reinstalled copies are visible in bug reports. Keep in sync with
 # src/Lumina.desktop (X-KDE-PluginInfo-Version); bump both per release.
-PLUGIN_VERSION = "2.8.2"
+PLUGIN_VERSION = "2.9.0"
 # Settings schema version. v1 stored Tone as brightness (bug); v2 stores Tone
 # as saturation. v3 persists spec_max. v4 migrates Diffuse/highlight-size
 # slider levels to the perceptual curves (old linear positions reinterpreted
@@ -134,6 +137,8 @@ PLUGIN_VERSION = "2.8.2"
 # 2.7.0 recalibrated the lighting defaults without a version bump, so
 # settings saved on 2.5.1 / 2.6.0 kept the old ones until a Reset.
 SETTINGS_VERSION = 6
+UI_SOUND_KEY = "sound/ui"     # the panel's click sounds (kept apart from the
+                              # versioned settings: a new key needs no migration)
 
 # Defaults that changed while settings were at v5, in saved units: key ->
 # (old defaults, current default). A saved value equal to an old default was
@@ -845,6 +850,53 @@ except ImportError:  # pragma: no cover - very old PyQt
     _sip = None
 
 
+class _Readout(QLabel):
+    """The line under the sphere. Its words are bold and its numbers plain
+    ("**H** 62°  **S** 85%  **V** 84%  ·  **Highlight**"). ``text()`` still
+    gives the plain line, so nothing that reads it has to know about the
+    markup."""
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(parent)
+        self.setTextFormat(Qt.RichText)
+        self._plain = ""
+        self.setText(text)
+
+    def setText(self, text: str) -> None:            # noqa: N802 - Qt name
+        self._plain = str(text or "")
+        super().setText(self._rich(self._plain))
+
+    def text(self) -> str:                           # noqa: N802 - Qt name
+        return self._plain
+
+    @staticmethod
+    def _rich(plain: str) -> str:
+        import html
+        import re
+        if not plain:
+            return ""
+        parts = plain.split("\u00b7")
+        # H / S / V letters before their numbers; spaces kept as typed
+        head = re.sub(r"(^|\s)([HSV])(?=\s)", r"\1<b>\2</b>", html.escape(parts[0]))
+        out = head.replace(" ", "&nbsp;")
+        for zone in parts[1:]:
+            name = zone.strip()
+            pad = zone[:len(zone) - len(zone.lstrip())]
+            out += "\u00b7" + "&nbsp;" * len(pad) + "<b>%s</b>" % html.escape(name)
+        return out
+
+
+def _caption_clicks(cap: QLabel, btn) -> None:
+    """A caption under an icon button clicks that button too: the words
+    are part of the target, not a gap beside it."""
+    cap.setCursor(Qt.PointingHandCursor)
+
+    def press(event, btn=btn):
+        if event.button() == Qt.LeftButton and btn.isEnabled() and btn.isVisible():
+            btn.click()
+    cap.mousePressEvent = press
+
+
 def _is_dead(obj) -> bool:
     """True if ``obj``'s underlying C++ object has already been destroyed.
 
@@ -981,11 +1033,17 @@ class _CanvasPickFilter(QObject):
 
     def eventFilter(self, obj, event):
         try:
-            if event.type() in (QEvent.MouseButtonRelease, QEvent.TabletRelease):
+            et = event.type()
+            if et in (QEvent.MouseButtonRelease, QEvent.TabletRelease,
+                      QEvent.MouseButtonPress, QEvent.TabletPress):
                 ref = self._docker
                 docker = ref() if ref is not None else None
                 if docker is not None and not _is_dead(docker):
-                    docker._on_canvas_release(event)
+                    pressed = et in (QEvent.MouseButtonPress, QEvent.TabletPress)
+                    # The helper sprite keeps still while a stroke is on.
+                    docker._mascot_canvas(pressed)
+                    if not pressed:
+                        docker._on_canvas_release(event)
         except Exception:  # pragma: no cover - observing must never break input
             pass
         return False
@@ -1105,6 +1163,7 @@ class LightTypeIconRow(QWidget):
             cap = QLabel(mode)
             cap.setAlignment(Qt.AlignCenter)
             cap.setStyleSheet(CAPTION_QSS)
+            _caption_clicks(cap, btn)
             cv.addWidget(cap)
             self.captions.append(cap)
             row.addWidget(cell, alignment=Qt.AlignCenter)
@@ -1292,6 +1351,7 @@ class SphereDocker(DockWidget):
         # so it can be positioned in the sphere's own coordinates and follow the
         # pointer across the surface.
         self.cylinder = ColorSampler()
+        self.cylinder.on_sweat = lambda: self._ui_sound("sweat")
         self._sphere.set_preview_widget(self.cylinder)
         self.cylinder.hide()
 
@@ -1990,6 +2050,7 @@ class SphereDocker(DockWidget):
             cap = QLabel(preset["label"])
             cap.setAlignment(Qt.AlignCenter)
             cap.setStyleSheet(CAPTION_QSS)
+            _caption_clicks(cap, btn)
             cv.addWidget(cap)
             self._preset_caps.append(cap)
             return cell
@@ -2038,7 +2099,7 @@ class SphereDocker(DockWidget):
         # The hover readout sits right under the sphere it describes, in a
         # line of its own that is always reserved, so it never shifts the
         # row below or presses against the Shade / Base / Light captions.
-        self._readout = QLabel("")
+        self._readout = _Readout("")
         self._readout.setAlignment(Qt.AlignCenter)
         self._readout.setFixedHeight(16)
         self._readout.setStyleSheet(
@@ -2078,6 +2139,7 @@ class SphereDocker(DockWidget):
             cap = QLabel(text)
             cap.setAlignment(Qt.AlignCenter)
             cap.setStyleSheet(ARROW_CAPTION_QSS)
+            _caption_clicks(cap, btn)
             cv.addWidget(cap)
             return cell, cap
 
@@ -2176,6 +2238,28 @@ class SphereDocker(DockWidget):
         self._slider_sweat_timer.timeout.connect(self._start_slider_sweat)
         self._sweating_slider = None
 
+        # Lumen, the helper sprite (mascot.py). It perches in the panel's empty
+        # spots and only observes: nothing it does changes a colour or a
+        # setting. A failure here must never cost the user the docker.
+        # Soft sounds for the panel's own clicks and animations
+        # (lumen_sound.py). Off with Settings > "Sound effects".
+        self._ui_sounds = Sounds()
+        try:
+            self._ui_sounds.enabled = str(_settings().value(UI_SOUND_KEY, "true")) \
+                .lower() not in ("false", "0")
+        except Exception:  # pragma: no cover
+            pass
+        self._mascot = None
+        self._mascot_content = content
+        try:
+            self._mascot = Lumen(self, content, settings=_settings)
+            content.installEventFilter(self)
+            self._scroll.verticalScrollBar().valueChanged.connect(
+                lambda _v: self._mascot_layout_changed())
+        except Exception:  # pragma: no cover - never break the docker
+            LOG.exception("helper sprite failed to start")
+            self._mascot = None
+
         # `layout` belongs to `content`, the widget inside the scroll area, and
         # `main` already owns `outer`. Calling main.setLayout(layout) here looked
         # harmless but was the source of the startup warning
@@ -2202,6 +2286,7 @@ class SphereDocker(DockWidget):
         self._settings_panel.bind(self._on_settings_changed, self._on_settings_reset,
                                   self._on_settings_save)
         self._settings_panel.apply_btn.clicked.connect(self._on_apply_selection)
+        self._settings_panel.sound = self._ui_sound
         self._settings_panel.hide()
         # Watch popup visibility so the gear highlight tracks outside-click
         # closes too, not just presses on the gear itself.
@@ -2225,6 +2310,8 @@ class SphereDocker(DockWidget):
         self._hist_redo.clear()
         self._hist_last = self._hist_state()
         self._sync_history_buttons()
+        if self._mascot is not None:
+            QTimer.singleShot(0, self._start_mascot)
 
         # Drop the sphere to a cheaper render size while any slider is being
         # dragged, and restore full quality on release. Done in one pass over
@@ -2309,6 +2396,16 @@ class SphereDocker(DockWidget):
         # Kept so the widget still behaves as a normal filter if something calls
         # it directly, but the real installation goes through the singleton
         # proxy -- see _TitleBarDragFilter for why it cannot be this object.
+        mascot = self._live_mascot()
+        if mascot is not None and obj is getattr(mascot, "_content", None):
+            et = event.type()
+            if et in (QEvent.Resize, QEvent.LayoutRequest):
+                self._mascot_layout_changed()
+            elif et == QEvent.Enter:
+                mascot.pointer_in(True)
+            elif et == QEvent.Leave:
+                mascot.pointer_in(False)
+            return False
         if obj is getattr(self, "_sphere_holder", None):
             if event.type() == QEvent.Resize:
                 side = max(SPHERE_SIZE, min(SPHERE_MAX, obj.width()))
@@ -2374,12 +2471,14 @@ class SphereDocker(DockWidget):
     def _select_target(self, key: str) -> None:
         """The user picked Shade, Base or Light: select it, with sparkles."""
         self._on_target_changed(key)
+        self._mascot_note("target", key)
         try:
             dot = self._target_dots.get(key)
             sparkle = getattr(self, "_sparkle", None)
             if dot is not None and sparkle is not None and key in self._targets:
                 centre = dot.mapTo(sparkle.parentWidget(), dot.rect().center())
                 sparkle.play(self._to_display(self._targets[key]), centre)
+                self._ui_sound("sparkle")
         except Exception as exc:  # pragma: no cover - cosmetic only
             LOG.exception("sparkle failed")
 
@@ -2569,6 +2668,7 @@ class SphereDocker(DockWidget):
         self._sync_history_buttons()
 
     def _undo_targets(self) -> None:
+        self._mascot_note("undo")
         try:
             if self._hist_timer.isActive():
                 self._hist_commit()             # a change still settling counts
@@ -2576,6 +2676,7 @@ class SphereDocker(DockWidget):
                 return
             self._hist_redo.append(self._hist_state())
             self._hist_apply(self._hist_undo.pop())
+            self._ui_sound("undo")
         except Exception:  # pragma: no cover - UI only
             LOG.exception("_undo_targets failed")
 
@@ -2587,6 +2688,7 @@ class SphereDocker(DockWidget):
                 return
             self._hist_undo.append(self._hist_state())
             self._hist_apply(self._hist_redo.pop())
+            self._ui_sound("redo")
         except Exception:  # pragma: no cover - UI only
             LOG.exception("_redo_targets failed")
 
@@ -2600,6 +2702,216 @@ class SphereDocker(DockWidget):
                 if cap is not None:
                     cap.setStyleSheet(ARROW_CAPTION_QSS if btn.isEnabled()
                                       else ARROW_CAPTION_OFF_QSS)
+
+    # ------------------------------------------------------------------
+    # Helper sprite (mascot.py): the docker only reports, never waits on it
+    # ------------------------------------------------------------------
+    def _ui_sound(self, name: str) -> None:
+        """A soft click sound for the panel itself. Never while a stroke is
+        on the canvas (the helper sprite tracks that)."""
+        sounds = getattr(self, "_ui_sounds", None)
+        if sounds is None:
+            return
+        mascot = self._live_mascot()
+        if mascot is not None and mascot.drawing:
+            return
+        try:
+            sounds.play(name)
+        except Exception:  # pragma: no cover - sound must never break the panel
+            pass
+
+    def set_ui_sound(self, on: bool) -> None:
+        self._ui_sounds.enabled = bool(on)
+        try:
+            s = _settings()
+            s.setValue(UI_SOUND_KEY, bool(on))
+            s.sync()
+        except Exception:  # pragma: no cover
+            pass
+
+    def _live_mascot(self):
+        """The sprite, or None once it (or this docker) is gone."""
+        mascot = getattr(self, "_mascot", None)
+        if mascot is None or _is_dead(mascot) or _is_dead(self):
+            return None
+        return mascot
+
+    def _start_mascot(self) -> None:
+        mascot = self._live_mascot()
+        if mascot is None and getattr(self, "_mascot", 0) is None \
+                and not _is_dead(self) and getattr(self, "_mascot_content", None) is not None:
+            # Closed with the dock's X and opened again: teardown let the
+            # old sprite go, so make a new one.
+            try:
+                mascot = self._mascot = Lumen(self, self._mascot_content,
+                                              settings=_settings)
+            except Exception:  # pragma: no cover - never break the docker
+                LOG.exception("helper sprite failed to restart")
+                self._mascot = None
+                return
+        if mascot is not None:
+            mascot.start()
+
+    def _mascot_note(self, event: str, detail: str = "") -> None:
+        mascot = self._live_mascot()
+        if mascot is None:
+            return
+        try:
+            mascot.note(event, detail)
+        except Exception:  # pragma: no cover - the helper must never break the docker
+            LOG.exception("helper note failed")
+
+    def _mascot_canvas(self, pressed: bool) -> None:
+        mascot = self._live_mascot()
+        if mascot is None:
+            return
+        try:
+            mascot.note_canvas(pressed)
+        except Exception:  # pragma: no cover
+            LOG.exception("helper canvas note failed")
+
+    def _mascot_layout_changed(self) -> None:
+        mascot = self._live_mascot()
+        if mascot is not None:
+            mascot.layout_changed()
+
+    # ------------------------------------------------------------------
+    # Right-click anywhere on the panel: shortcuts
+    # ------------------------------------------------------------------
+    def contextMenuEvent(self, event):
+        try:
+            menu = self._build_context_menu()
+            self._context_menu = menu            # kept for tests
+            self._ui_sound("open")
+            menu.exec_(event.globalPos())
+            event.accept()
+        except Exception:  # pragma: no cover - UI only
+            LOG.exception("context menu failed")
+
+    def _build_context_menu(self) -> QMenu:
+        """The panel's shortcuts, in one place: the things you reach for
+        often, plus the switches buried in Settings."""
+        menu = QMenu(self)
+        menu.setStyleSheet(MENU_QSS)
+        panel = getattr(self, "_settings_panel", None)
+
+        def add(text, fn, enabled=True, checked=None, parent=menu):
+            act = QAction(text, parent)
+            if checked is not None:
+                act.setCheckable(True)
+                act.setChecked(bool(checked))
+            act.setEnabled(bool(enabled))
+            act.triggered.connect(lambda _c=False: fn())
+            parent.addAction(act)
+            return act
+
+        # Colour
+        add("Eyedropper", self._on_eyedropper_tool)
+        add("Use Base as the brush colour", self._on_apply_selection)
+        shown = self._targets.get(self._active_target, self._targets["base"])
+        cap = self.TARGET_CAPTIONS.get(self._active_target, "colour")
+        add("Copy %s hex" % cap, lambda: self._copy_hex(shown))
+        clip = QApplication.clipboard()
+        pasted = self._parse_hex_entry(clip.text()) if clip is not None else None
+        # Always clickable: the clipboard is read again when it's chosen (it
+        # may not be readable until then), and an empty one is said so.
+        add("Paste %s into %s" % (pasted.name() if pasted is not None else "hex", cap),
+            self._paste_hex)
+        menu.addSeparator()
+
+        # Undo / redo
+        undo = getattr(self, "_undo_btn", None)
+        redo = getattr(self, "_redo_btn", None)
+        add("Undo", self._undo_targets, enabled=undo is None or undo.isEnabled())
+        add("Redo", self._redo_targets, enabled=redo is None or redo.isEnabled())
+        menu.addSeparator()
+
+        # Target, lamp and look
+        group = QActionGroup(menu)
+        for key in self.TARGET_ORDER:
+            act = add("Edit " + self.TARGET_CAPTIONS.get(key, key),
+                      lambda k=key: self._select_target(k),
+                      checked=(key == self._active_target))
+            group.addAction(act)
+        lamps = menu.addMenu("Lamp")
+        lamps.setStyleSheet(MENU_QSS)
+        current_lamp = self.light_type_row.mode()
+        lamp_group = QActionGroup(lamps)
+        for mode in LightTypeIconRow.MODES:
+            act = add(mode, lambda m=mode: self.light_type_row._on_click(m),
+                      checked=(mode == current_lamp), parent=lamps)
+            lamp_group.addAction(act)
+        looks = menu.addMenu("Preset")
+        looks.setStyleSheet(MENU_QSS)
+        for preset in _PRESETS:
+            add(preset["label"], lambda k=preset["key"]: self._on_preset_clicked(k, True),
+                checked=(self._active_preset == preset["key"]), parent=looks)
+        if self._active_preset is not None:
+            looks.addSeparator()
+            add("Turn the preset off",
+                lambda: self._on_preset_clicked(self._active_preset, True), parent=looks)
+        menu.addSeparator()
+
+        # Switches from Settings: ticking the Settings box itself keeps the
+        # two in step and saves the choice the usual way.
+        if panel is not None:
+            for text, box in (("Compact panel", "compact_cb"),
+                              ("Show hex values", "hex_cb"),
+                              ("Sound effects", "ui_sound_cb"),
+                              ("Show helper", "helper_cb")):
+                cb = getattr(panel, box, None)
+                if cb is not None:
+                    add(text, lambda cb=cb: cb.setChecked(not cb.isChecked()),
+                        checked=cb.isChecked())
+        mascot = self._live_mascot()
+        if mascot is not None and mascot.enabled:
+            add("Ask %s for a tip" % mascot.skin.name, mascot.next_tip)
+            add("Tell me a joke, %s" % mascot.skin.name, lambda: mascot.joke(force=True))
+        menu.addSeparator()
+        # After the menu has gone: opened from inside it, the popup was shut
+        # again at once by the click that closed the menu.
+        add("Settings...", lambda: QTimer.singleShot(150, self._open_settings))
+        reset = menu.addMenu("Reset all")
+        reset.setStyleSheet(MENU_QSS)
+        add("Yes, reset colours and lighting", self._on_settings_reset, parent=reset)
+        return menu
+
+    def _copy_hex(self, color: QColor) -> None:
+        clip = QApplication.clipboard()
+        if clip is not None and color is not None:
+            clip.setText(QColor(color).name())     # working-space numbers, like the hex box
+            self._ui_sound("copy")
+
+    def _paste_hex(self, color=None) -> None:
+        if color is None:
+            clip = QApplication.clipboard()
+            color = self._parse_hex_entry(clip.text().strip()) if clip is not None else None
+        if color is None:
+            self._ui_sound("toggle_off")
+            self._show_cue("Nothing to paste: copy a hex colour like #336699 first")
+            return
+        self._ui_sound("set")
+        self._ripple_on(getattr(self, "_sw_current", None), color)
+        self._assign_target(color)
+
+    def _show_cue(self, text: str) -> None:
+        """A short message on the readout line, gone after a few seconds."""
+        readout = getattr(self, "_readout", None)
+        if readout is None:
+            return
+        self._cue_text = text
+        readout.setText(text)
+        QTimer.singleShot(3500, lambda: readout.setText("")
+                          if not _is_dead(readout) and readout.text() == text else None)
+
+    def _open_settings(self) -> None:
+        panel = getattr(self, "_settings_panel", None)
+        if panel is not None and not panel.isVisible():
+            self._toggle_settings()
+
+    def _on_mascot_hidden(self) -> None:
+        """Hidden from its own menu: untick the switch in Settings."""
+        self._sync_settings_panel()
 
     def _set_compact(self, compact: bool) -> None:
         """Compact panel: hide the captions (presets, lamps, targets,
@@ -2736,6 +3048,8 @@ class SphereDocker(DockWidget):
             clipboard = QApplication.clipboard()
             if clipboard is not None:
                 clipboard.setText(text)
+            self._ui_sound("copy")
+            self._ripple_on(label, QColor("#58b368"))
             label.setText("copied")
             # Only restore if nothing else overwrote the flash meanwhile.
             run_later(
@@ -2788,6 +3102,10 @@ class SphereDocker(DockWidget):
     def _toggle_hex_lock(self) -> None:
         """Flip hex editing; wired to the EDIT/DONE toggle."""
         try:
+            opening = getattr(self, "_hex_locked", True)
+            self._ui_sound("toggle_on" if opening else "toggle_off")
+            self._ripple_on(getattr(self, "_hex_lock_btn", None),
+                            QColor("#58b368") if opening else QColor("#9aa3b4"))
             self._set_hex_locked(not getattr(self, "_hex_locked", True))
         except Exception:  # pragma: no cover - UI only
             LOG.exception("_toggle_hex_lock failed")
@@ -2841,11 +3159,37 @@ class SphereDocker(DockWidget):
 
     def _on_prev_swatch_pressed(self, event) -> None:
         """Left block: revert the active colour back to the original."""
+        if event is not None and event.button() != Qt.LeftButton:
+            return
+        self._ui_sound("undo")
+        self._ripple_on(self._sw_prev, self._original_color)
+        self._mascot_note("before")
         self._revert_to_original()
 
     def _on_current_swatch_pressed(self, event) -> None:
         """Right block: commit the active colour as the new original."""
+        if event is not None and event.button() != Qt.LeftButton:
+            return
+        self._ui_sound("set")
+        self._mascot_note("before")
+        self._ripple_on(self._sw_current,
+                        self._targets.get(self._active_target, self._targets["base"]))
         self._commit_current()
+
+    def _ripple_on(self, widget, color=None) -> None:
+        """The knob ripple, centred on any panel widget: a click's 'it took'."""
+        try:
+            ripple = getattr(self, "_knob_ripple", None)
+            if ripple is None or widget is None or not widget.isVisible() \
+                    or widget.window() is not ripple.window():
+                return
+            centre = widget.mapTo(ripple.parentWidget(), widget.rect().center())
+            col = QColor(color) if color is not None else QColor("#9ad7ff")
+            if not col.isValid():
+                col = QColor("#9ad7ff")
+            ripple.play(self._to_display(col) if color is not None else col, centre)
+        except Exception:  # pragma: no cover - cosmetic only
+            LOG.exception("click ripple failed")
 
     # ------------------------------------------------------------------
     # Settings popup (gear button)
@@ -2879,6 +3223,7 @@ class SphereDocker(DockWidget):
             panel.adjustSize()
             panel.move(self._settings_position(panel.width(), panel.height()))
             panel.show()
+            self._mascot_note("settings")
             panel.raise_()
             self._gear_btn.setChecked(True)
         except Exception as exc:  # pragma: no cover - UI only
@@ -2949,6 +3294,32 @@ class SphereDocker(DockWidget):
             self._set_hex_visible(bool(state.get("hex", True)))
             if "compact" in state:
                 self._set_compact(bool(state["compact"]))
+            if "helper" in state and getattr(self, "_mascot", None) is not None:
+                self._mascot.set_enabled(bool(state["helper"]))
+                if "helper_sound" in state:
+                    self._mascot.set_sound(bool(state["helper_sound"]))
+                switched = bool(state.get("helper_skin")) and \
+                    state["helper_skin"] != self._mascot.skin.key
+                if state.get("helper_skin"):
+                    self._mascot.set_skin(str(state["helper_skin"]))
+                if switched:
+                    # Show the new helper's own accessory and gender; the
+                    # boxes still hold the old one's, so don't apply them.
+                    QTimer.singleShot(0, self._sync_settings_panel)
+                elif state.get("helper_prop"):
+                    # Only a change to the look boxes themselves; a slider
+                    # move re-sends them too and must not rewrite the ini.
+                    look = (state.get("helper_prop"), state.get("helper_prop_color"),
+                            state.get("helper_gender"))
+                    if look != getattr(self, "_shown_look", look):
+                        self._mascot.set_look(prop=look[0], color=look[1],
+                                              gender=look[2])
+                    self._shown_look = look
+                if "helper_size" in state:
+                    self._mascot.set_size(int(state["helper_size"]))
+            if "ui_sound" in state and getattr(self, "_ui_sounds", None) is not None:
+                if bool(state["ui_sound"]) != self._ui_sounds.enabled:
+                    self.set_ui_sound(bool(state["ui_sound"]))
             # Highlight size drives the same shininess as the Advanced
             # "Specular" row. The row is synced to match, so the two controls
             # never disagree about the engine value they both own.
@@ -3246,13 +3617,34 @@ class SphereDocker(DockWidget):
                 bool(getattr(self, "_show_hex", True)),
                 sticky=self._sphere.edge_glide,
                 compact=bool(getattr(self, "_compact", False)),
+                helper=(self._mascot.enabled
+                        if getattr(self, "_mascot", None) is not None else None),
+                helper_sound=(self._mascot.sounds.enabled
+                              if getattr(self, "_mascot", None) is not None else None),
+                helper_skin=(self._mascot.skin.key
+                             if getattr(self, "_mascot", None) is not None else None),
+                helper_size=(self._mascot.size_pct
+                             if getattr(self, "_mascot", None) is not None else None),
+                helper_look=(dict(self._mascot.look())
+                             if getattr(self, "_mascot", None) is not None else None),
+                ui_sound=(self._ui_sounds.enabled
+                          if getattr(self, "_ui_sounds", None) is not None else None),
             )
         except Exception as exc:  # pragma: no cover - cosmetic only
             LOG.exception("_sync_settings_panel failed")
+        mascot = getattr(self, "_mascot", None)
+        if mascot is not None:
+            try:
+                look = mascot.look()
+                self._shown_look = (look.get("prop"), look.get("color"),
+                                    look.get("gender"))
+            except Exception:  # pragma: no cover
+                pass
 
     def _on_settings_reset(self) -> None:
         """Restore targets and lighting to their defaults."""
         try:
+            self._ui_sound("reset")
             self._original_color = QColor(self.DEFAULT_TARGETS["base"])
             self._chosen_color = None
             # Base comes from the defaults; light and shadow are harmonized
@@ -3541,6 +3933,7 @@ class SphereDocker(DockWidget):
         slider = self.sender()
         if getattr(slider, "by_mouse", True):     # no ripple for the wheel or keys
             self._ripple_slider(slider)
+            self._mascot_note("slider")
 
     def _start_slider_sweat(self) -> None:
         """Held too long: the dragged knob starts to sweat."""
@@ -3552,6 +3945,7 @@ class SphereDocker(DockWidget):
             return                      # the settings popup is its own window
         parent = emitter.parentWidget()
         emitter.start(lambda: slider.mapTo(parent, slider.knob_center()))
+        self._ui_sound("sweat")
 
     def _ripple_slider(self, slider) -> None:
         """A ripple from the knob of the slider just let go, in its colour.
@@ -3562,9 +3956,15 @@ class SphereDocker(DockWidget):
             if ripple is None or slider is None or not hasattr(slider, "knob_center"):
                 return
             if slider.window() is not ripple.window() or not slider.isVisible():
+                if slider.isVisible():
+                    self._ui_sound("drop")     # a settings slider: its own ripple
+                    panel = getattr(self, "_settings_panel", None)
+                    if panel is not None and slider.window() is panel.window():
+                        panel.ripple_knob(slider)
                 return
             centre = slider.mapTo(ripple.parentWidget(), slider.knob_center())
             ripple.play(slider.knob_color(), centre)
+            self._ui_sound("drop")
         except Exception:  # pragma: no cover - cosmetic only
             LOG.exception("slider ripple failed")
 
@@ -3894,6 +4294,8 @@ class SphereDocker(DockWidget):
         """Lamp model driving illuminance (Point/Sun/Spot/Area)."""
         try:
             LOG.info("_on_light_type_changed mode=%s", mode)
+            self._ui_sound("tick")
+            self._mascot_note("lamp", mode)
             self.processor.set_light_type(mode)
             self._rebuild_sphere()
         except Exception as exc:
@@ -4088,13 +4490,19 @@ class SphereDocker(DockWidget):
         try:
             LOG.info("_on_preset_clicked key=%s checked=%s", key, checked)
             if not checked:
+                self._ui_sound("unbloom")
                 return
             preset = next((p for p in _PRESETS if p["key"] == key), None)
             if preset is None:
                 return
             if self._active_preset == key:
+                # The buttons always report checked: a click on the lit
+                # one is the switch-off.
+                self._ui_sound("unbloom")
                 self._preset_off()
                 return
+            self._ui_sound("bloom")
+            self._mascot_note("preset", key)
             if self._active_preset is None:
                 self._preset_before = self._preset_snapshot()
             self._active_preset = key
@@ -4894,6 +5302,8 @@ class SphereDocker(DockWidget):
             self._watch_krita_colors()
             self._start_sampler_watch()
             self._watch_canvas_picks()
+            if getattr(self, "_mascot", 0) is None:
+                QTimer.singleShot(0, self._start_mascot)
             LOG.info("showEvent: re-sync armed OK")
         except Exception as exc:  # pragma: no cover
             LOG.exception("showEvent failed")
@@ -4926,6 +5336,14 @@ class SphereDocker(DockWidget):
         """
         try:
             _TitleBarDragFilter.instance().detach()
+        except Exception:  # pragma: no cover - teardown must not raise
+            pass
+        try:
+            # In canvas mode Lumen lives in Krita's main window, which
+            # outlives this docker: take it along.
+            if getattr(self, "_mascot", None) is not None:
+                self._mascot.dispose()
+                self._mascot = None
         except Exception:  # pragma: no cover - teardown must not raise
             pass
         try:
@@ -5058,6 +5476,10 @@ class SphereDocker(DockWidget):
             # sampled pixel is converted back into working-space numbers
             # before it becomes the brush colour.
             chosen = self._from_display(color)
+            # One pluck per click: a drag sends a pick on every move.
+            if time.monotonic() - getattr(self, "_last_sphere_pick", 0.0) > 0.4:
+                self._ui_sound("pick")
+                self._mascot_note("sphere")
             self._chosen_color = chosen
             # The swatch and hex box keep showing the selected target: a
             # sphere click only chooses a brush colour, it never changes a
@@ -5075,6 +5497,7 @@ class SphereDocker(DockWidget):
         sphere clicks only choosing the brush)."""
         try:
             self._assign_target(self._from_display(color))
+            self._ui_sound("set")
         except Exception as exc:  # pragma: no cover - UI only
             LOG.exception("_on_sphere_target failed")
 
@@ -5090,6 +5513,7 @@ class SphereDocker(DockWidget):
         colour, as typing its hex would make it."""
         try:
             self._assign_target(QColor(color))
+            self._ui_sound("set")
         except Exception as exc:  # pragma: no cover - UI only
             LOG.exception("_on_recent_assign failed")
 
@@ -5099,6 +5523,8 @@ class SphereDocker(DockWidget):
         try:
             self._chosen_color = QColor(color)
             self._send_to_krita(QColor(color))
+            self._ui_sound("pick")
+            self._mascot_note("recent")
             self._recent.add(color)
             self._mark_settings_dirty()
         except Exception as exc:  # pragma: no cover - Krita-only path
@@ -5155,6 +5581,14 @@ class SphereDocker(DockWidget):
         :meth:`_on_krita_color_changed`, which distributes it across base, light
         and shadow.
         """
+        if self._eyedropper_lit():
+            # A second click on the lit eyedropper switches it off again and
+            # gives you back the tool you had.
+            self._eyedropper_off()
+            return
+        self._ui_sound("dropper")
+        self._ripple_on(getattr(self, "_eyedropper_btn", None), QColor("#5fd3e6"))
+        self._mascot_note("eyedropper")
         try:
             from krita import Krita
             app = Krita.instance()
@@ -5185,13 +5619,62 @@ class SphereDocker(DockWidget):
             LOG.exception("_on_eyedropper_tool failed")
             print(f"Lumina: eyedropper tool failed - {exc}")
 
+    SAMPLER_TOOL = "KritaSelected/KisToolColorSampler"
+
+    def _eyedropper_lit(self) -> bool:
+        """Krita's Color Sampler is the tool now (when that can be read),
+        else whether we armed it ourselves."""
+        try:
+            from krita import Krita
+            name = self._active_tool_name(Krita.instance())
+            if name is not None:
+                return name == self.SAMPLER_TOOL
+        except Exception:      # outside Krita: our own record is all there is
+            pass
+        return bool(getattr(self, "_sampler_prev_tool", None))
+
+    def _eyedropper_off(self) -> None:
+        name = getattr(self, "_sampler_prev_tool", None)
+        self._sampler_prev_tool = None
+        self._awaiting_sampler = False
+        btn = getattr(self, "_eyedropper_btn", None)
+        if btn is not None:
+            btn.setChecked(False)
+        self._ui_sound("toggle_off")
+        self._ripple_on(btn, QColor("#9aa3b4"))
+        try:
+            from krita import Krita
+            # Back to the tool you had; the brush if that was never known.
+            back = name if name and name != self.SAMPLER_TOOL else "KritaShape/KisToolBrush"
+            for a in Krita.instance().actions():
+                if a.objectName() == back:
+                    a.trigger()
+                    break
+            LOG.info("eyedropper switched off, back to %s", back)
+        except Exception:  # outside Krita
+            pass
+
     @staticmethod
     def _active_tool_name(app):
-        """objectName of the currently active Krita tool action, if any."""
+        """The active Krita tool's id (e.g. ``KritaShape/KisToolBrush``), or None.
+
+        Read from the toolbox: its checked button is named after the tool.
+        Krita's tool *actions* are never checked, and the old scan of
+        checked actions with "Tool" in their name found toolbar toggles
+        ("mainToolBar", "editToolBar") instead, so the eyedropper could
+        neither tell it was on nor hand back the right tool."""
         try:
-            for a in app.actions():
-                if a.isCheckable() and a.isChecked() and "Tool" in a.objectName():
-                    return a.objectName()
+            from PyQt5.QtWidgets import QToolButton
+            window = app.activeWindow()
+            qwin = window.qwindow() if window is not None else None
+            if qwin is None:
+                return None
+            for dock in qwin.findChildren(QDockWidget):
+                if dock.objectName() != "ToolBox":
+                    continue
+                for btn in dock.findChildren(QToolButton):
+                    if btn.isCheckable() and btn.isChecked() and btn.objectName():
+                        return btn.objectName()
         except Exception:  # pragma: no cover - Krita-only path
             pass
         return None
@@ -5307,6 +5790,7 @@ class SphereDocker(DockWidget):
             LOG.info("CANVAS_PICK %s -> %s", "#%02x%02x%02x" % tuple(cur),
                      self._active_target)
             self._sampler_baseline = cur
+            self._ui_sound("pick")
             self._note_external_color(cur, True)
         except Exception:  # pragma: no cover - UI only
             LOG.exception("_adopt_canvas_pick failed")

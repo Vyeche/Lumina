@@ -79,6 +79,22 @@ across the two columns beside the sphere. Keep the total at eight or fewer
 5. **Show it.** Put a screenshot of the sphere with your preset lit (on a
    base colour or two) in the pull request.
 
+## Adding a helper or an accessory
+
+Helpers are drawn in code, no image files needed.
+
+- **A new helper** is a `Skin` subclass in `src/Lumina/mascot_skins.py`:
+  set `key`, `name`, `blurb`, `flies` (False walks and pounces), `gender`,
+  and the anchors accessories sit on (`head_top`, `head_w`, `eye_y`,
+  `eye_dx`, `neck_y`); then write `draw(p, pose)` and `register()` it. The
+  module docstring explains the drawing space and every `Pose` field. It
+  appears in **Settings → Helper** by itself. Keep it cute and soft.
+- **A new accessory** is one function in `src/Lumina/mascot_props.py`,
+  placed by the skin's anchors, added with `register("key", "Name", draw)`.
+- **Test it.** `python3 -m pytest src/Lumina/test_mascot.py -q` checks that
+  every helper draws every pose inside its frame and that every accessory
+  fits every helper. Put a screenshot in the pull request.
+
 ## Pull requests
 
 Run `python3 tools/checks/odd_things.py` before pushing (CI does too); an outside pull request that changes the checks themselves waits for a maintainer's `gauntlet-ok` label (the Tripwire), given again after any new push.

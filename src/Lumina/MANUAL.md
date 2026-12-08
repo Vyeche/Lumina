@@ -263,6 +263,46 @@ the layer.
 
 ---
 
+## Your helper: Lumen or Luna
+
+A small helper keeps you company in the corner of the canvas nearest the
+panel. **Lumen** is a firefly with a lantern; **Luna** is a ragdoll moon cat.
+Pick one under **Settings → Helper**.
+
+- **Tips when they help.** The first time you use something (the sphere, a
+  Recent pick, undo, Before / Now, the sliders, Settings), your helper flies
+  over and points at it with a short tip. Every so often it offers one you
+  have not seen yet. Right-click it for **A tip, please**, **A lighting
+  idea** or **Tell me a joke**.
+- **Never in your way.** It fades while you paint and never talks within 20
+  seconds of a stroke. Only its small body catches clicks. Turn **Chatty**
+  off in its menu if you only want tips you ask for.
+- **Move it anywhere.** Drag it around the canvas; drop it on the panel to
+  keep it there, and drag it out again to bring it back. It wanders the
+  canvas edges, pops into the panel now and then, and dozes when you are
+  away.
+- **A bit of fun.** Right-click → **Do a trick**: spin, dance, sneeze,
+  juggle, faint, zoomies, bounce off the corners, or self-destruct (just
+  kidding). Carry it about too long and it gets happy, or cries. Its eyes
+  follow your pointer.
+- **Luna** walks rather than flies, and trots when it is a long way. To go
+  up or down she crouches, eyes on the spot, and pounces with a little
+  chirp. She flicks her plume of a tail, goes limp like a real ragdoll when
+  you pick her up, and has tricks of her own: **Stretch**, **Yawn**,
+  **Wash**, **Knead** and **Flop over**. Pet her (click) and she kneads and
+  purrs. She yawns before she curls up to sleep, and stretches when she
+  wakes.
+- **Hide it** from its menu, or untick **Show helper** in Settings.
+
+## Right-click the panel
+
+Right-click anywhere on the panel for shortcuts: **Eyedropper**, **Use Base
+as the brush colour**, **Copy** / **Paste** a hex colour, **Undo** / **Redo**,
+**Edit** a target, the **Lamp** and **Preset** menus, quick switches
+(**Compact panel**, **Show hex values**, **Sound effects**, **Show helper**),
+your helper's tip and joke, **Settings...** and **Reset all** (it asks
+first).
+
 ## Settings (gear)
 
 | Setting | What it does |
@@ -277,6 +317,12 @@ the layer.
 | **Use base color as brush** | Sends the **base color** to Krita's foreground. Use it after editing with the sliders, since slider edits do not touch the brush. |
 | **Reset all** | Restores every color and lighting value to its default, and saves that reset. |
 | **Save settings** | Writes your current setup to disk. Changes already save as you make them, so this is a checkpoint — it confirms the write rather than being the only chance to keep your work. |
+| **Sound effects** | Soft sounds, with a ripple, when you click the panel's controls. |
+| **Helper** | Lumen (a firefly) or Luna (a ragdoll moon cat). |
+| **Helper size** | How big your helper is on the canvas, 50–200 %. |
+| **Accessory** and **Accessory colour** | Something for your helper to wear (a bow, a party hat, a flower, a scarf, glasses or a bow tie) and its colour; *Light colour* follows your Light target. Each helper keeps its own. |
+| **Gender** | How your helper is referred to: she / her, he / him or they / them. |
+| **Show helper** and **Helper sounds** | Show or hide your helper, and its soft chimes. |
 
 ### Defaults
 
