@@ -18,7 +18,7 @@ from PyQt5.QtCore import (Qt, QEasingCurve, QPoint, QPointF, QRect, QRectF, QSiz
                          QTimer, QVariantAnimation, pyqtSignal)
 from PyQt5.QtGui import (QBrush, QColor, QConicalGradient, QFont, QLinearGradient,
                          QPainter, QPainterPath, QPen, QPolygonF)
-from PyQt5.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy,
+from PyQt5.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy,
                              QSlider, QStyle, QStyleOption, QVBoxLayout, QWidget)
 
 from .derivation import from_oklch, to_oklch
@@ -691,11 +691,18 @@ class ColorSampler(QWidget):
         self._pop = float(value)
         self.update()
 
+    on_sweat = None        # called once when the sweat starts (the docker's sound)
+
     def _start_sweat(self) -> None:
         if self._active:
             self._sweating = True
             self._since_drop = self.SWEAT_EVERY_MS      # first drop right away
             self._tick.start()
+            if self.on_sweat is not None:
+                try:
+                    self.on_sweat()
+                except Exception:  # pragma: no cover - a sound must never break it
+                    pass
 
     def _spawn_drop(self) -> None:
         """A drop just off the lemon's upper outline, flung away from it."""
@@ -1296,6 +1303,77 @@ class SettingsPanel(QWidget):
         self.compact_cb.setChecked(False)
         root.addWidget(self.compact_cb)
 
+        # Lumen, the helper sprite that perches in the panel's empty spots.
+        self.helper_cb = CheckBox("Show helper")
+        self.helper_cb.setChecked(True)
+        set_tooltip(self.helper_cb, "A little light sprite with tips and lighting ideas")
+        root.addWidget(self.helper_cb)
+        # Which helper, and how big on the canvas (skins: mascot_skins.py).
+        from . import mascot_skins
+        hrow = QHBoxLayout()
+        hrow.setSpacing(6)
+        hlab = QLabel("Helper")
+        hlab.setFixedWidth(110)
+        hrow.addWidget(hlab)
+        combo_qss = (
+            "QComboBox { background-color: #21252e; color: #e2e6ef; font-size: 10px; "
+            "border: 1px solid rgba(255,255,255,60); border-radius: 4px; padding: 2px 6px; }"
+            "QComboBox QAbstractItemView { background-color: #23272f; color: #e7eaf2; "
+            "selection-background-color: #3a4250; border: 1px solid #4a5260; }")
+
+        def combo_row(label, items, tip):
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            lab = QLabel(label)
+            lab.setFixedWidth(110)
+            row.addWidget(lab)
+            box = QComboBox()
+            for data, text in items:
+                box.addItem(text, data)
+            box.setCursor(Qt.PointingHandCursor)
+            box.setStyleSheet(combo_qss)
+            set_tooltip(box, tip)
+            row.addWidget(box, 1)
+            return row, box
+        self._combo_row = combo_row
+        self.skin_combo = QComboBox()
+        for skin in mascot_skins.choices():
+            self.skin_combo.addItem(skin.name, skin.key)
+            self.skin_combo.setItemData(self.skin_combo.count() - 1, skin.blurb,
+                                        Qt.ToolTipRole)
+        self.skin_combo.setCursor(Qt.PointingHandCursor)
+        self.skin_combo.setStyleSheet(
+            "QComboBox { background-color: #21252e; color: #e2e6ef; font-size: 10px; "
+            "border: 1px solid rgba(255,255,255,60); border-radius: 4px; padding: 2px 6px; }"
+            "QComboBox QAbstractItemView { background-color: #23272f; color: #e7eaf2; "
+            "selection-background-color: #3a4250; border: 1px solid #4a5260; }")
+        set_tooltip(self.skin_combo, "Choose your helper (more can be added)")
+        hrow.addWidget(self.skin_combo, 1)
+        root.addLayout(hrow)
+        self.helper_size = self._add_slider(root, "Helper size", 50, 200, 100,
+                                            unit="percent")
+        set_tooltip(self.helper_size, "How big the helper is on the canvas")
+        # Each helper has its own accessory, colour and gender.
+        from . import mascot_props
+        row, self.prop_combo = combo_row("Accessory", mascot_props.choices(),
+                                         "Something for your helper to wear")
+        root.addLayout(row)
+        row, self.prop_color_combo = combo_row("Accessory colour", mascot_props.COLORS,
+                                               "Its colour (Light colour follows your Light)")
+        root.addLayout(row)
+        row, self.gender_combo = combo_row(
+            "Gender", [("she", "She / her"), ("he", "He / him"), ("they", "They / them")],
+            "How your helper is referred to")
+        root.addLayout(row)
+        self.sound_cb = CheckBox("Helper sounds")
+        self.sound_cb.setChecked(True)
+        set_tooltip(self.sound_cb, "Soft chimes when your helper has something to say")
+        root.addWidget(self.sound_cb)
+        self.ui_sound_cb = CheckBox("Sound effects")
+        self.ui_sound_cb.setChecked(True)
+        set_tooltip(self.ui_sound_cb, "Soft sounds when you click the panel's controls")
+        root.addWidget(self.ui_sound_cb)
+
         # Sends the base color to Krita's foreground so the brush can use it.
         # Moved here from the main panel, where it sat below the presets as a
         # full-width button: it is an action, not a setting, and the panel reads
@@ -1340,6 +1418,15 @@ class SettingsPanel(QWidget):
         save.clicked.connect(lambda: self._on_save and self._on_save())
         root.addWidget(save)
 
+        # Sounds (set by the docker: ``sound(name)``). sync_from blocks
+        # these signals, so restoring state is silent. Connected after the
+        # state signals, so switching "Sound effects" off is already silent
+        # and switching it on is heard.
+        self.sound = None
+        apply_btn = self.apply_btn
+        apply_btn.clicked.connect(lambda: self._snd("pick"))
+        save.clicked.connect(lambda: self._snd("save"))
+
         self.azimuth.valueChanged.connect(self._emit)
         self.elevation.valueChanged.connect(self._emit)
         self.highlight_size.valueChanged.connect(self._emit)
@@ -1347,6 +1434,44 @@ class SettingsPanel(QWidget):
         self.pointer_cb.stateChanged.connect(self._emit)
         self.hex_cb.stateChanged.connect(self._emit)
         self.compact_cb.stateChanged.connect(self._emit)
+        self.helper_cb.stateChanged.connect(self._emit)
+        self.sound_cb.stateChanged.connect(self._emit)
+        self.ui_sound_cb.stateChanged.connect(self._emit)
+        self.skin_combo.currentIndexChanged.connect(self._emit)
+        self.skin_combo.currentIndexChanged.connect(lambda _i: self._snd("tick"))
+        self.helper_size.valueChanged.connect(self._emit)
+        for box in (self.prop_combo, self.prop_color_combo, self.gender_combo):
+            box.currentIndexChanged.connect(self._emit)
+            box.currentIndexChanged.connect(lambda _i: self._snd("tick"))
+        for cb in (self.pointer_cb, self.hex_cb, self.compact_cb, self.helper_cb,
+                   self.sound_cb, self.ui_sound_cb):
+            cb.toggled.connect(lambda on: self._snd("toggle_on" if on else "toggle_off"))
+            # the ripple spreads from the tick box itself
+            cb.toggled.connect(lambda on, cb=cb: self.ripple_at(
+                cb, QColor("#58b368") if on else QColor("#9aa3b4"),
+                QPoint(9, cb.height() // 2)))
+        # The panel's knob ripple lives in the main window; the popup is a
+        # window of its own, so it has its own.
+        self._ripple = KnobRipple(self)
+        for btn, col in ((self.apply_btn, QColor("#ccd5e2")), (reset, QColor("#e2e6ef")),
+                         (save, QColor("#78dcaa"))):
+            btn.clicked.connect(lambda _c=False, b=btn, c=col: self.ripple_at(b, c))
+
+    def ripple_at(self, widget, color=None, at=None) -> None:
+        """A soft ripple on ``widget`` (at its centre, or ``at`` within it)."""
+        try:
+            if widget is None or not self.isVisible() or not widget.isVisible():
+                return
+            local = at if at is not None else widget.rect().center()
+            self._ripple.play(QColor(color) if color is not None else QColor("#9ad7ff"),
+                              widget.mapTo(self, local))
+        except Exception:  # pragma: no cover - cosmetic only
+            pass
+
+    def ripple_knob(self, slider) -> None:
+        if hasattr(slider, "knob_center"):
+            col = slider.knob_color() if hasattr(slider, "knob_color") else None
+            self.ripple_at(slider, col, slider.knob_center())
 
     @staticmethod
     def _btn_style(on: bool) -> str:
@@ -1418,7 +1543,17 @@ class SettingsPanel(QWidget):
             val.mark_committed(
                 format_value(sl.value(), sl.property("typed_unit") or "percent"))
 
+    def _snd(self, name: str) -> None:
+        if self.sound is not None:
+            try:
+                self.sound(name)
+            except Exception:  # pragma: no cover - a sound must never break settings
+                pass
+
     def _set_quality(self, res, name):
+        if res != self._quality:
+            self._snd("tick")
+            self.ripple_at(self._quality_buttons.get(name), QColor("#eef1f6"))
         self._quality = res
         for n, b in self._quality_buttons.items():
             b.setChecked(n == name)
@@ -1436,12 +1571,25 @@ class SettingsPanel(QWidget):
                 "pointer": self.pointer_cb.isChecked(),
                 "hex": self.hex_cb.isChecked(),
                 "compact": self.compact_cb.isChecked(),
+                "helper": self.helper_cb.isChecked(),
+                "helper_skin": self.skin_combo.currentData(),
+                "helper_size": self.helper_size.value(),
+                "helper_prop": self.prop_combo.currentData(),
+                "helper_prop_color": self.prop_color_combo.currentData(),
+                "helper_gender": self.gender_combo.currentData(),
+                "helper_sound": self.sound_cb.isChecked(),
+                "ui_sound": self.ui_sound_cb.isChecked(),
             })
 
     PULSE_MS = 1100
 
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._snd("close")
+
     def showEvent(self, event):
         super().showEvent(event)
+        self._snd("open")
         self._pulse_anim.stop()
         self._pulse = 0.0
         self._pulse_anim.start()
@@ -1494,7 +1642,9 @@ class SettingsPanel(QWidget):
         self._saved_timer.start(1600)
 
     def sync_from(self, azimuth, elevation, highlight_size, quality,
-                    pointer, hex_labels=True, sticky=None, compact=None) -> None:
+                    pointer, hex_labels=True, sticky=None, compact=None,
+                    helper=None, helper_sound=None, ui_sound=None,
+                    helper_skin=None, helper_size=None, helper_look=None) -> None:
         """Mirror engine state into the widgets without emitting.
 
         Every one of these widgets reports the panel's *entire* state on
@@ -1503,7 +1653,10 @@ class SettingsPanel(QWidget):
         state is a single silent step.
         """
         widgets = (self.azimuth, self.elevation, self.highlight_size,
-                   self.sticky, self.pointer_cb, self.hex_cb, self.compact_cb)
+                   self.sticky, self.pointer_cb, self.hex_cb, self.compact_cb,
+                   self.helper_cb, self.sound_cb, self.ui_sound_cb,
+                   self.skin_combo, self.helper_size, self.prop_combo,
+                   self.prop_color_combo, self.gender_combo)
         for w in widgets:
             w.blockSignals(True)
         try:
@@ -1516,6 +1669,25 @@ class SettingsPanel(QWidget):
             self.hex_cb.setChecked(bool(hex_labels))
             if compact is not None:
                 self.compact_cb.setChecked(bool(compact))
+            if helper is not None:
+                self.helper_cb.setChecked(bool(helper))
+            if helper_sound is not None:
+                self.sound_cb.setChecked(bool(helper_sound))
+            if ui_sound is not None:
+                self.ui_sound_cb.setChecked(bool(ui_sound))
+            if helper_skin is not None:
+                i = self.skin_combo.findData(helper_skin)
+                if i >= 0:
+                    self.skin_combo.setCurrentIndex(i)
+            if helper_size is not None:
+                self.helper_size.setValue(int(helper_size))
+            if helper_look is not None:
+                for box, field in ((self.prop_combo, "prop"),
+                                   (self.prop_color_combo, "color"),
+                                   (self.gender_combo, "gender")):
+                    i = box.findData(helper_look.get(field))
+                    if i >= 0:
+                        box.setCurrentIndex(i)
             for name, res in self.QUALITY:
                 self._quality_buttons[name].setChecked(res == int(quality))
                 self._quality_buttons[name].setStyleSheet(
