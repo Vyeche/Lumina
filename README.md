@@ -77,7 +77,7 @@ switched on and off](images/lumina_demo.gif)
   sliders and animations never stall, and a colour change redraws about three
   times faster than before (bit-identical output).
 
-<p align="center"><a href="https://youtube.com/shorts/2dvIoHAaGX4"><img src="images/lumina_helpers.gif" width="380" alt="The helpers on the Krita canvas next to the Lumina panel: Lumen the firefly flies over to give a tip, then Luna the ragdoll moon cat trots, pounces, kneads and purrs when petted, stretches, washes and flops over, each move captioned beside her"></a></p>
+<p align="center"><a href="https://youtube.com/shorts/2dvIoHAaGX4"><img src="images/lumina_helpers.gif" width="380" alt="The helpers on the Krita canvas next to the Lumina panel: Lumen the firefly zips over to give a tip and does tricks, then Luna the ragdoll moon cat walks, pounces, kneads and purrs when petted, stretches, yawns, washes and flops over, and her eyes follow your pointer, each move captioned beside her"></a></p>
 
 ![The same colour under the four lamps, Sun, Point, Spot and Area, each above a map of its form zones](images/Lumina_lamps.png)
 
