@@ -18,5 +18,11 @@
         "code"
       ]
     }
-  ]
+  ],
+  "types": {
+    "mentoring": {
+      "symbol": "🎓",
+      "description": "Mentoring"
+    }
+  }
 }
