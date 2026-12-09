@@ -103,3 +103,7 @@ Small, focused PRs against `main`, with tests for behavior changes and a
 note in the PR description about how it was verified (suite + in-Krita if
 it touches the UI). Issues are equally welcome — a screenshot plus the
 relevant `lumina_log.txt` lines is the fastest way to a fix.
+
+Contributors are credited in the README's Contributors section. A maintainer
+adds you by commenting `@all-contributors please add @name for code, doc` on
+your pull request or issue.

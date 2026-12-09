@@ -1,0 +1,23 @@
+name-template: "v$RESOLVED_VERSION"
+tag-template: "v$RESOLVED_VERSION"
+categories:
+  - title: "New"
+    labels: [enhancement]
+  - title: "Fixes"
+    labels: [bug]
+  - title: "Presets"
+    labels: [presets]
+  - title: "Docs"
+    labels: [documentation]
+  - title: "Accessibility"
+    labels: [accessibility]
+  - title: "Maintenance"
+    labels: [dependencies, github_actions, ci]
+change-template: "- $TITLE (#$NUMBER, @$AUTHOR)"
+exclude-labels: [skip-changelog]
+version-resolver:
+  minor:
+    labels: [enhancement, presets]
+  default: patch
+template: |
+  $CHANGES
