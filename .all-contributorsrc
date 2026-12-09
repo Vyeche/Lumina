@@ -2,9 +2,21 @@
   "projectName": "Lumina",
   "projectOwner": "Vyeche",
   "repoType": "github",
-  "files": ["README.md"],
+  "files": [
+    "README.md"
+  ],
   "imageSize": 64,
   "commit": false,
   "contributorsPerLine": 7,
-  "contributors": []
+  "contributors": [
+    {
+      "login": "hyscodebase",
+      "name": "hyscodebase",
+      "avatar_url": "https://avatars.githubusercontent.com/u/193484132?v=4",
+      "profile": "https://github.com/hyscodebase",
+      "contributions": [
+        "code"
+      ]
+    }
+  ]
 }
