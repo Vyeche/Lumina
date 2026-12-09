@@ -1,0 +1,55 @@
+# A friendly note on someone's first issue or first pull request here (never on a later one, and
+# never for bots or the project's own members). Adapted from NineLives: actions/first-interaction
+# v3.1.0 greeted anyone without issues on every pull request, and counted the whole repo's pull
+# requests rather than the author's (upstream #402).
+#
+# Why pull_request_target: a pull request from a fork gets no token that may comment, so this needs
+# the base repository's. That trigger is only safe because this job never checks out or runs the pull
+# request's code: it reads the author's earlier issues and pull requests through the API and posts one
+# comment. Event values reach the script only through env, never inside it. Keep it that way
+# (tools/checks/odd_things.py fails if this file gains a checkout, and allows pull_request_target only
+# here and in the Tripwire). The repo's Actions policy allows this file the trigger, as for tripwire.yml.
+name: Welcome
+
+on:
+  issues:
+    types: [opened]
+  pull_request_target:
+    types: [opened]
+
+permissions: {}
+
+jobs:
+  welcome:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 3
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Welcome a first issue or pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.issue.user.login || github.event.pull_request.user.login }}
+          AUTHOR_TYPE: ${{ github.event.issue.user.type || github.event.pull_request.user.type }}
+          ASSOCIATION: ${{ github.event.issue.author_association || github.event.pull_request.author_association }}
+        run: |
+          set -euo pipefail
+          if [ "$AUTHOR_TYPE" = Bot ]; then echo "A bot: no welcome."; exit 0; fi
+          case "$ASSOCIATION" in OWNER|MEMBER|COLLABORATOR) echo "A project member: no welcome."; exit 0;; esac
+          # The issues list holds both kinds; a pull request has a pull_request field. Count this
+          # author's earlier ones of the same kind (a first PR after issues still gets the PR note).
+          if [ "$EVENT" = pull_request_target ]; then kind='.pull_request != null'; else kind='.pull_request == null'; fi
+          earlier="$(gh api --paginate "repos/$REPO/issues?state=all&creator=$AUTHOR&per_page=100" \
+                       --jq ".[] | select(($kind) and .number < $NUMBER) | .number" | wc -l)"
+          if [ "$earlier" -gt 0 ]; then echo "Not the first one ($earlier earlier): no welcome."; exit 0; fi
+          if [ "$EVENT" = pull_request_target ]; then
+            body="Thanks for your first pull request to Lumina! The checks run once a maintainer starts them, and a maintainer will review it. \`python3 -m pytest src/Lumina/ -q\` and \`python3 tools/checks/odd_things.py\` run the same tests and checks on your machine. If it changes files under .github/, .gitea/, tools/checks/ or other files that guard the checks, the Tripwire waits for a maintainer's look first. That's normal. CONTRIBUTING.md has the details, including how to add a lighting preset."
+          else
+            body="Thanks for opening your first Lumina issue! A maintainer will read it soon. If it's a bug, these help a lot: your Lumina and Krita versions (Lumina needs Krita 5.x), your OS and how Krita is installed (a Flatpak matters), the steps to see it, and any lines from \`lumina_log.txt\`."
+          fi
+          gh api -X POST "repos/$REPO/issues/$NUMBER/comments" -f body="$body" > /dev/null
+          echo "Welcomed $AUTHOR on #$NUMBER."

@@ -1,5 +1,14 @@
 # Lumina
 
+[![License](https://img.shields.io/github/license/Vyeche/Lumina)](LICENSE)
+[![checks](https://github.com/Vyeche/Lumina/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/Vyeche/Lumina/actions/workflows/checks.yml)
+[![CodeQL](https://github.com/Vyeche/Lumina/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/Vyeche/Lumina/actions/workflows/github-code-scanning/codeql)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Vyeche/Lumina/badge)](https://scorecard.dev/viewer/?uri=github.com/Vyeche/Lumina)
+[![dependencies: Renovate](https://img.shields.io/badge/dependencies-Renovate-1f6feb)](renovate.json)
+[![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/Vyeche/Lumina?utm_source=oss&utm_medium=github&utm_campaign=Vyeche%2FLumina&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)](https://coderabbit.ai)
+[![release](https://img.shields.io/github/v/release/Vyeche/Lumina?include_prereleases&sort=semver)](https://github.com/Vyeche/Lumina/releases)
+[![Sponsor](https://img.shields.io/github/sponsors/Vyeche?label=Sponsor&logo=GitHub)](https://github.com/sponsors/Vyeche)
+
 An interactive lighting study tool for Krita. A sphere is shaded from three
 colours you control — **shadow**, **base** and **light** — so you can read how a
 key light, an ambient bounce and an object's local colour interact, then sample
@@ -286,3 +295,11 @@ from the repository root — from inside `src/Lumina/` it fails with a
 | [documentation/Bugs.md](documentation/Bugs.md) | Bugs hit, with the real crash logs and the fixes |
 | [documentation/CommonIssues.md](documentation/CommonIssues.md) | Wider troubleshooting |
 | [src/Lumina/MANUAL.md](src/Lumina/MANUAL.md) | The user-facing manual Krita shows under Help → Plugin Help |
+
+## Contributors
+
+Thanks to everyone who has helped make Lumina, with code, presets, docs,
+art or bug reports.
+
+<!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
+<!-- ALL-CONTRIBUTORS-LIST:END -->
