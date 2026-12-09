@@ -302,4 +302,17 @@ Thanks to everyone who has helped make Lumina, with code, presets, docs,
 art or bug reports.
 
 <!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
+<!-- prettier-ignore-start -->
+<!-- markdownlint-disable -->
+<table>
+  <tbody>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/hyscodebase"><img src="https://avatars.githubusercontent.com/u/193484132?v=4?s=64" width="64px;" alt="hyscodebase"/><br /><sub><b>hyscodebase</b></sub></a><br /><a href="https://github.com/Vyeche/Lumina/commits?author=hyscodebase" title="Code">💻</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- markdownlint-restore -->
+<!-- prettier-ignore-end -->
+
 <!-- ALL-CONTRIBUTORS-LIST:END -->
