@@ -1,0 +1,75 @@
+# Signed release assets. A maintainer still tags, writes the notes and publishes each
+# release by hand; once it's published, this builds the plugin zip from the release's tag
+# (git archive of src/: Lumina.desktop + Lumina/), attests its build provenance with
+# GitHub's attestation (Sigstore), and attaches the zip and its signed bundle to the release:
+#   Lumina-X.Y.Z.zip               what users install
+#   Lumina-X.Y.Z.zip.sigstore.json the provenance bundle (OpenSSF Scorecard: Signed-Releases)
+# Check a download with: gh attestation verify Lumina-X.Y.Z.zip -R Vyeche/Lumina
+# Run it by hand (workflow_dispatch) to re-sign an existing release's tag.
+name: release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and sign (vX.Y.Z)"
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  assets:
+    name: build, attest and attach the plugin zip
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write        # upload the release assets
+      id-token: write        # Sigstore signing identity for the attestation
+      attestations: write    # store the attestation
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: A release tag (vX.Y.Z)
+        run: |
+          if ! printf '%s' "$TAG" | grep -qxE 'v[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "::error::not a release tag: $TAG"; exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - name: Build the zip from the tag
+        id: build
+        run: |
+          version="${TAG#v}"
+          # the plugin must say the version it is released as
+          grep -qx "X-KDE-PluginInfo-Version=$version" src/Lumina.desktop \
+            || { echo "::error::src/Lumina.desktop is not version $version"; exit 1; }
+          grep -qE "^PLUGIN_VERSION = \"$version\"" src/Lumina/sphere_docker.py \
+            || { echo "::error::sphere_docker.py PLUGIN_VERSION is not $version"; exit 1; }
+          zip="Lumina-$version.zip"
+          # files dated by the tagged commit, not the build: the same tag always
+          # builds the same bytes
+          git archive --format=zip --mtime="$(git log -1 --format=%cI HEAD)" -o "$zip" "HEAD:src"
+          unzip -l "$zip" | tail -1
+          sha256sum "$zip"
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+      - name: Attest build provenance
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: ${{ steps.build.outputs.zip }}
+      - name: Attach the zip and its signed bundle to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZIP: ${{ steps.build.outputs.zip }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" "$ZIP.sigstore.json"
+          gh release upload "$TAG" "$ZIP" "$ZIP.sigstore.json" --clobber -R "$GITHUB_REPOSITORY"
