@@ -15,5 +15,6 @@
       "groupName": "workflow actions",
       "separateMajorMinor": false
     }
-  ]
+  ],
+  "prHeader": "Routine update of a tool or library this project uses. Nothing you should notice unless a check fails."
 }

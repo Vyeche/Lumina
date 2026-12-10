@@ -3,3 +3,6 @@ contact_links:
   - name: Questions and ideas
     url: https://github.com/Vyeche/Lumina/discussions
     about: Ask how something works or share a painting made with Lumina.
+  - name: A security problem
+    url: https://github.com/Vyeche/Lumina/security/advisories/new
+    about: Report it privately, not as an issue. SECURITY.md says how.
