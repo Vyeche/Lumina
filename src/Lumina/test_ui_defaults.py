@@ -951,6 +951,55 @@ def test_krita_pick_replaces_base_and_never_writes_back(monkeypatch):
     assert view.fg.colorProfile() == _P3
 
 
+def _custom_trio_docker(monkeypatch, fg_hex, target="base"):
+    """Lumina with the user's own Shade and Light, Krita's brush at fg_hex,
+    and the poll's baseline empty, as just after Krita starts."""
+    from PyQt5.QtGui import QColor
+    d = _space_docker()
+    d._on_target_changed(target)
+    d._targets["base"] = QColor("#2e1a2a")
+    d._targets["shadow"] = QColor("#5b3323")       # the user's own
+    d._targets["light"] = QColor("#ca9786")
+    view = _FakeView(_managed(fg_hex, _SRGB))
+    _fake_krita(monkeypatch, view)
+    d._sampler_baseline = None
+    noted = []
+    d._note_external_color = lambda cur, full: noted.append((cur, full))
+    return d, noted
+
+
+@requires_qt
+@pytest.mark.parametrize("fg", ["#2e1a2a", "#2f1a2a"])     # (one step of rounding off)
+@pytest.mark.parametrize("target", ["base", "shadow", "light"])
+def test_opening_a_document_keeps_custom_shade_and_light(monkeypatch, fg, target):
+    """Krita starting, or a document opening, shows Lumina the brush colour
+    again without anyone picking it. Lumina re-derived Shade and Light from
+    the unchanged base (or put the brush colour into the selected Shade or
+    Light), overwriting the user's own (seen 2026-10-11)."""
+    _app_or_skip()
+    d, noted = _custom_trio_docker(monkeypatch, fg, target)
+    d._poll_sampler()                      # the first tick once a canvas is there
+    d._sync_after_canvas_change()          # and canvasChanged's own sync
+    d._poll_sampler()
+    assert noted == [], noted
+    assert d._targets["shadow"].name() == "#5b3323"
+    assert d._targets["light"].name() == "#ca9786"
+
+
+@requires_qt
+def test_a_colour_changed_while_lumina_was_not_looking_is_still_adopted(monkeypatch):
+    """Krita's colour stays the source of truth: a brush colour Lumina has
+    never seen is taken up as before, at start and on a document switch."""
+    _app_or_skip()
+    d, noted = _custom_trio_docker(monkeypatch, "#3a7bd5")
+    d._poll_sampler()
+    assert noted == [((0x3a, 0x7b, 0xd5), True)]
+    d2, noted2 = _custom_trio_docker(monkeypatch, "#3a7bd5")
+    d2._sampler_baseline = (0x2e, 0x1a, 0x2a)     # last seen: the base
+    d2._sync_after_canvas_change()
+    assert [c for c, _f in noted2] == [(0x3a, 0x7b, 0xd5)]
+
+
 @requires_qt
 def test_lumina_follows_the_active_layer_space(monkeypatch):
     """On a Display P3 layer Lumina shows the numbers Krita's selector shows.

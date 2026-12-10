@@ -71,6 +71,7 @@ def _lumen(d, clock):
     old.set_enabled(False)
     old.dispose()
     g = Lumen(d, content, settings=_settings, clock=clock)
+    g.krita_active = lambda: True    # whichever window has focus while the tests run
     g.enabled = True
     d._mascot = g
     g.start()
@@ -859,7 +860,7 @@ def test_sound_cache_is_per_user(tmp_path, monkeypatch):
     snd = lumen_sound.Sounds(folder=str(tmp_path / "s"), player=lambda p: None)
     path = snd._path("chime")
     assert path and os.path.getsize(path) > 1000
-    assert sorted(os.listdir(tmp_path / "s")) == ["lumen-chime-v4.wav"]
+    assert sorted(os.listdir(tmp_path / "s")) == ["lumen-chime-v5.wav"]
 
 
 # -- wandering: panel visits and edge patrols ------------------------------------
@@ -915,6 +916,59 @@ def test_the_pen_mid_visit_puts_it_home_full_size():
     g.note_canvas(True)
     assert g.at_home and not g._touring and g.S == pytest.approx(g.CANVAS_SCALE)
     assert (g.pos_f - QPointF_(g.home_point())).manhattanLength() < 2
+
+
+@requires_qt
+@pytest.mark.parametrize("trick", ["walk", "jump", "stretch"])
+def test_a_trick_picked_mid_visit_brings_her_home_full_size_and_she_naps_clear_of_the_edges(
+        trick):
+    # Vye: picking a trick while the helper was in the panel sent it back
+    # out on the canvas still small, and asleep it lay over the scrollbar
+    from Lumina import mascot_skins
+    from Lumina.mascot import TOUR_SCALE, DOZE_AFTER_S
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g.skin = mascot_skins.get("luna")
+    g._home_frac = None                        # home: the corner by the scrollbars
+    g.set_size(150)
+    try:
+        assert g._tour()
+        _settle(g, clock, 1.8)                 # in the panel, small, touching
+        assert g.S == pytest.approx(TOUR_SCALE)
+        g.antic(trick)
+        _settle(g, clock, 15.0)
+        assert not g._touring and g.S == pytest.approx(g.canvas_scale())
+        assert g.at_home and (g.pos_f - QPointF_(g.home_point())).manhattanLength() < 3
+        assert g._canvas_rect().contains(g.geometry())
+        g._last_activity = g._last_canvas = clock.t - DOZE_AFTER_S - 1
+        g._check_doze()                        # a yawn first...
+        _settle(g, clock, 2.5)                 # ...then she curls up
+        assert g.asleep
+        assert g._canvas_rect().contains(g.geometry())
+    finally:
+        g.skin = mascot_skins.get("lumen")
+
+
+@requires_qt
+@pytest.mark.parametrize("size", [100, 150, 200])
+def test_grown_back_at_once_it_is_moved_clear_of_the_edges(size):
+    # (at a bigger helper size, grown in place it hung over the scrollbar)
+    from Lumina.mascot import TOUR_SCALE
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g._home_frac = None                        # home: the corner by the scrollbars
+    g.set_size(size)
+    g._set_scale(TOUR_SCALE)                   # small, by a stale spot near the corner
+    g._touring = True
+    g.at_home = True
+    g._flight = None
+    g.pos_f = QPointF_(g.home_point())
+    g._place()
+    g._end_tour_now()
+    assert g.S == pytest.approx(g.canvas_scale())
+    assert g._canvas_rect().contains(g.geometry())
 
 
 @requires_qt
@@ -2047,8 +2101,8 @@ def test_luna_kneads_when_petted_and_has_her_own_tricks():
     try:
         g.pet()
         assert "knead" in g._moves and "hop" not in g._moves
-        assert {n for _l, n in g.CAT_TRICKS} == {"walk", "stretch", "yawn", "groom", "chest",
-                                                 "knead", "flop"}
+        assert {n for _l, n in g.CAT_TRICKS} == {"walk", "jump", "stretch", "yawn", "groom",
+                                                 "chest", "knead", "flop"}
     finally:
         g.skin = mascot_skins.get("lumen")
 
@@ -2305,3 +2359,230 @@ def test_lunas_eyes_stay_nestled_in_the_lids_wherever_she_looks():
         assert len(bare) < 0.02 * len(px), (lx, ly)           # no blank white showing
 
 
+
+
+# -- in the background it naps; unasked, it is mostly quiet ------------------------
+
+def _recording(g, tmp_path):
+    rec = _Player()
+    g.sounds._player = rec
+    g.sounds._folder = str(tmp_path)
+    return rec
+
+
+@requires_qt
+def test_no_sound_or_unasked_fun_while_krita_is_in_the_background(tmp_path):
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    rec = _recording(g, tmp_path)
+    clock.t += 100
+    away = [True]
+    g.krita_active = lambda: not away[0]
+    assert g.tip("lamp") is False                 # kept for later, not lost
+    assert "lamp" not in g._seen
+    assert not g._idle_and_free()
+    g._on_chat()
+    g._on_fidget()
+    assert rec.played == [] and not g._bubble_text
+    g.pet()
+    assert rec.played == []                       # not a peep from another window
+    away[0] = False
+    g.pet()
+    assert rec.played == ["pet"]
+
+
+@requires_qt
+def test_it_naps_quietly_once_krita_is_left_and_wakes_when_you_do_something(tmp_path):
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    rec = _recording(g, tmp_path)
+    clock.t += 100
+    from PyQt5.QtCore import Qt
+    g._app_state_changed(Qt.ApplicationInactive)
+    assert g._away.isActive()
+    g._app_state_changed(Qt.ApplicationActive)     # back within the grace time
+    assert not g._away.isActive()
+    g._on_away()
+    assert not g.asleep                            # Krita is active: no nap
+    away = [True]
+    g.krita_active = lambda: not away[0]
+    g._on_away()
+    assert g.asleep and rec.played == []           # asleep, silently
+    away[0] = False
+    assert g.asleep                                # coming back alone doesn't wake it...
+    g.note("target")
+    assert not g.asleep                            # ...what you do does
+
+
+@requires_qt
+def test_unasked_acts_get_one_sound_per_gap_and_yours_always_sound(tmp_path):
+    from Lumina.mascot import AMBIENT_SOUND_GAP_S
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    rec = _recording(g, tmp_path)
+    clock.t += 100
+    g._unasked()
+    g._sound("chatter")
+    clock.t += 3
+    g._sound("giggle")                     # the same act's punchline: still voiced
+    assert rec.played == ["chatter", "giggle"]
+    clock.t += 30
+    g._unasked()
+    g._sound("achoo")                      # a second act soon after: silent
+    assert rec.played == ["chatter", "giggle"]
+    clock.t += 1
+    g.pet()                                # you: always answered
+    assert rec.played == ["chatter", "giggle", "pet"]
+    clock.t += AMBIENT_SOUND_GAP_S
+    g._unasked()
+    g._sound("chatter")
+    assert rec.played[-1] == "chatter" and len(rec.played) == 4
+
+
+@requires_qt
+def test_no_unasked_sound_between_strokes(tmp_path):
+    """A pause between strokes isn't a break: what it does unasked stays
+    silent for a while after your last stroke, and a nap it wakes from
+    because you drew again ends without a chirp."""
+    from Lumina.mascot import SOUND_QUIET_S
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    rec = _recording(g, tmp_path)
+    clock.t += 1000
+    g.note_canvas(True)
+    g.note_canvas(False)
+    clock.t += SOUND_QUIET_S - 5
+    g._unasked()
+    g._sound("chatter")
+    assert rec.played == []
+    g.asleep = True
+    g.note_canvas(True)
+    g.note_canvas(False)
+    g._wake()
+    assert rec.played == []
+    clock.t += SOUND_QUIET_S + 1           # a real break: it may speak again
+    g._unasked()
+    g._sound("chatter")
+    assert rec.played == ["chatter"]
+
+
+@requires_qt
+def test_what_you_pick_from_the_menu_keeps_its_sound(tmp_path, monkeypatch):
+    from PyQt5.QtCore import QPoint
+    import Lumina.mascot as m
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    rec = _recording(g, tmp_path)
+    clock.t += 100
+    g._unasked()
+    g._sound("chatter")                    # spends the unasked budget
+    clock.t += 30
+
+    def exec_(menu, *_a):
+        g._unasked()                       # a wander starts while it's open:
+        g._sound("achoo")                  # silent, the budget is spent
+        menu.aboutToHide.emit()            # Qt hides the menu, then runs your pick
+        g._sound("giggle")
+    monkeypatch.setattr(m.QMenu, "exec_", exec_)
+    g._menu(QPoint(0, 0))
+    assert rec.played == ["chatter", "giggle"]
+
+
+@requires_qt
+def test_an_unasked_act_does_not_mute_a_tip_you_set_off(tmp_path):
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    rec = _recording(g, tmp_path)
+    clock.t += 100
+    g._unasked()
+    g._sound("chatter")                    # spends the unasked budget
+    clock.t += 20
+    g.note("lamp")                         # you do something: a tip on its way
+    g._on_fidget()                         # a fidget lands mid-tip...
+    _settle(g, clock, 2.0)
+    assert rec.played[1:] == ["chime", "zap"]  # ...and the tip still sounds
+
+
+@requires_qt
+def test_waking_chirps_only_now_and_then(tmp_path):
+    from Lumina.mascot import AMBIENT_SOUND_GAP_S
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    rec = _recording(g, tmp_path)
+    clock.t += 100
+    for _ in range(3):
+        g._fall_asleep()
+        clock.t += 30
+        g.note("slider")
+    assert rec.played.count("wake") == 1
+    clock.t += AMBIENT_SOUND_GAP_S
+    g._fall_asleep()
+    g.note("slider")
+    assert rec.played.count("wake") == 2
+
+
+@requires_qt
+def test_it_dozes_after_a_short_while_with_nothing_from_you():
+    from Lumina.mascot import DOZE_AFTER_S
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g.note("slider")
+    clock.t += DOZE_AFTER_S - 30
+    g._check_doze()
+    assert not g.asleep
+    # re-armed for the time that is left, not a whole period more
+    assert g._doze.remainingTime() <= 31 * 1000
+    clock.t += 30
+    g._check_doze()
+    assert g.asleep
+
+
+@requires_qt
+def test_lunas_walk_keeps_her_legs_on_and_her_back_level():
+    import math
+    from Lumina.mascot_skins import LunaSkin, Pose
+    sk = LunaSkin()
+    for trot in (0.0, 1.0):
+        prev = None
+        for i in range(240):
+            c = i / 240
+            rig = sk._side_rig(Pose(walk=2 * math.pi * c + 1e-3, trot=trot))
+            assert rig["body"][4] == 0.0 and rig["head"][2] == 0.0   # no rocking
+            hips = [hip[1] for hip, _f, _n, _b in rig["legs"]]
+            assert max(hips) - min(hips) < 1e-9    # a lifting paw doesn't hoist its hip
+            bends = [b for *_x, b in rig["legs"]]
+            if prev is not None:                   # knees fold smoothly: no snap
+                assert max(abs(a - b) for a, b in zip(bends, prev)) < 0.1
+            prev = bends
+
+
+@requires_qt
+def test_lunas_legs_show_through_a_leap_and_its_landing():
+    # Vye: "when the cat lands after it jumps ... its feet collapse strangely":
+    # her body sank over her paws, so her legs vanished under it
+    from Lumina.mascot_skins import LunaSkin, Pose
+    sk = LunaSkin()
+    for act in ("air", "land"):
+        prev = None
+        for i in range(41):
+            rig = sk._side_rig(Pose(act=act, act_p=i / 40))
+            _bx, by, _rx, ry, _rot = rig["body"]
+            bottom = by + ry * rig.get("sq", 1.0)
+            assert max(f[1] for _h, f, _n, _b in rig["legs"]) - bottom > 1.0, (act, i)
+            if prev is not None:                  # and she springs up: no pop
+                assert abs(by - prev) < 0.6, (act, i)
+            prev = by
+
+
+@requires_qt
+def test_a_cat_never_rocks_side_to_side_unasked():
+    from Lumina.mascot import Lumen
+    assert "dance" not in Lumen.CAT_ANTICS
