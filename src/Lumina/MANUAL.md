@@ -280,8 +280,11 @@ Pick one under **Settings → Helper**.
   off in its menu if you only want tips you ask for.
 - **Move it anywhere.** Drag it around the canvas; drop it on the panel to
   keep it there, and drag it out again to bring it back. It wanders the
-  canvas edges, pops into the panel now and then, and dozes when you are
-  away.
+  canvas edges, pops into the panel now and then, and dozes when you
+  haven't done anything for a minute and a half. Switch to another window
+  and it naps after a few seconds; it wakes when you next paint or use the
+  panel. It makes no sound while Krita is in the background, and what it
+  gets up to on its own makes a sound only now and then.
 - **A bit of fun.** Right-click → **Do a trick**: spin, dance, sneeze,
   juggle, faint, zoomies, bounce off the corners, or self-destruct (just
   kidding). Right-click → **Change helper** switches between Lumen and

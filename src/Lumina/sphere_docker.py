@@ -4718,12 +4718,33 @@ class SphereDocker(DockWidget):
         if canvas is not None:
             QTimer.singleShot(0, self._sync_after_canvas_change)
 
+    @staticmethod
+    def _near_rgb(a, b, tol: int = 1) -> bool:
+        """The same colour, give or take a profile round trip's rounding."""
+        return (a is not None and b is not None
+                and all(abs(int(x) - int(y)) <= tol for x, y in zip(a[:3], b[:3])))
+
+    def _known_krita_color(self, cur) -> bool:
+        """Krita's colour is one Lumina already has: the base, or the last
+        colour it saw from Krita. Opening a document (or Krita starting)
+        shows it again without anyone picking it, and adopting it then
+        re-derived Shade and Light from an unchanged base -- or, with Shade
+        or Light selected, put the brush colour into that target --
+        overwriting the user's own."""
+        base = self._targets["base"].getRgb()[:3] if "base" in self._targets else None
+        return self._near_rgb(cur, base) or self._near_rgb(cur, self._sampler_baseline)
+
     def _sync_after_canvas_change(self) -> None:
         """canvasChanged's work, run after Krita has finished the switch."""
         if not self._has_canvas:
             return              # the canvas went away again in the meantime
         try:
-            self._on_krita_color_changed()
+            cur = self._current_krita_rgb()
+            if cur is not None and self._known_krita_color(cur):
+                self._sampler_baseline = cur        # nothing was picked
+            else:
+                # changed while Lumina wasn't looking: Krita's colour wins
+                self._on_krita_color_changed()
             # A new view has a new canvas widget to watch for picks.
             self._watch_canvas_picks()
             # A newly loaded document can bring a colour profile Krita did not
@@ -5790,7 +5811,8 @@ class SphereDocker(DockWidget):
             LOG.info("CANVAS_PICK %s -> %s", "#%02x%02x%02x" % tuple(cur),
                      self._active_target)
             self._sampler_baseline = cur
-            self._ui_sound("pick")
+            # (silent: eyedropping is part of drawing, and a pluck on every
+            # sample cut into it)
             self._note_external_color(cur, True)
         except Exception:  # pragma: no cover - UI only
             LOG.exception("_adopt_canvas_pick failed")
@@ -5841,6 +5863,12 @@ class SphereDocker(DockWidget):
                 return
             if cur == self._sampler_baseline:
                 self._note_external_unchanged()
+                return
+            if self._sampler_baseline is None and self._known_krita_color(cur):
+                # The first look at Krita's colour (Krita just started, or a
+                # document just opened) finds the base: no pick. See
+                # _known_krita_color.
+                self._sampler_baseline = cur
                 return
             self._sampler_baseline = cur
             self._note_external_color(cur, True)

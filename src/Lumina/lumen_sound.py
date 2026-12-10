@@ -25,11 +25,13 @@ import wave
 from typing import Callable, Dict, List, Optional, Tuple
 
 RATE = 22050
-VOLUME = 0.22          # peak amplitude, 0..1: deliberately quiet
+VOLUME = 0.12          # peak amplitude, 0..1: soft enough not to pull you
+                       # out of a drawing (0.22 cut in, 2026-12-10)
 MIN_GAP_S = 0.12       # two sounds closer than this: the second is dropped
 
 
-def _env_adsr(t: float, dur: float, attack: float = 0.008) -> float:
+def _env_adsr(t: float, dur: float, attack: float = 0.015) -> float:
+    # (a slower start: at 8 ms each note began with a little click)
     if t < attack:
         return t / attack
     return math.exp(-5.0 * (t - attack) / max(1e-6, dur - attack))
@@ -39,7 +41,7 @@ def _bell(freq: float, dur: float, t: float) -> float:
     """A soft glassy bell: the note plus a quiet, quickly fading partial."""
     e = _env_adsr(t, dur)
     return e * (math.sin(2 * math.pi * freq * t)
-                + 0.25 * math.exp(-9 * t) * math.sin(2 * math.pi * freq * 2.76 * t))
+                + 0.15 * math.exp(-9 * t) * math.sin(2 * math.pi * freq * 2.76 * t))
 
 
 def _notes(seq: List[Tuple[float, float, float]], total: float) -> List[float]:
@@ -207,7 +209,7 @@ def _render_cached() -> Dict[str, List[float]]:
 
 
 # The panel's click sounds sit under Lumen's voice.
-UI_GAIN = 0.7
+UI_GAIN = 0.6
 UI_SOUNDS = ("sparkle", "tick", "bloom", "unbloom", "drop", "pick", "set",
              "undo", "redo", "reset", "sweat", "open", "close", "toggle_on",
              "toggle_off", "save", "dropper", "copy")
@@ -283,7 +285,7 @@ class Sounds:
             return self._paths[name]
         try:
             os.makedirs(self._folder, exist_ok=True)
-            path = os.path.join(self._folder, "lumen-%s-v4.wav" % name)
+            path = os.path.join(self._folder, "lumen-%s-v5.wav" % name)
             if not os.path.exists(path):
                 rendered = _render_cached()
                 if name not in rendered:

@@ -54,18 +54,21 @@ GAZE_MS = 60            # pointer check while the eyes are moving
 GAZE_REST_MS = 160      # ... and once they have settled
 GAZE_IDLE_S = 3.0       # pointer still this long: look ahead, relaxed
 SPEAK_GAP_S = 8.0          # minimum gap between two remarks
+SOUND_QUIET_S = 30.0       # unasked sounds wait this long after the last stroke
 CANVAS_QUIET_S = 4.0       # the canvas must be still this long before it speaks
 TIP_SHOW_S = 14.0
 TIP_HOLD_S = 600.0         # a tip stays up until a click, or at most this long
 REACTION_SHOW_S = 7.0
-DOZE_AFTER_S = 180.0       # nothing happening -> it dozes
+DOZE_AFTER_S = 90.0        # nothing from you this long -> it dozes
+AWAY_NAP_S = 5.0           # Krita not the active window this long -> it naps, quietly
+AMBIENT_SOUND_GAP_S = 300.0  # what it does unasked makes a sound at most this often
 IDEA_IDLE_S = 45.0         # pointer resting in the docker, no clicks
 IDEA_GAP_S = 600.0         # at most one unasked idea per ten minutes
 FLIGHT_S = 0.9
 CROUCH_S = 0.42          # a walker crouches, eyes on the spot, before it pounces
 TROT_FROM = 100.0        # a walk longer than this (base units) breaks into a trot
-WALK_HZ = 2.8            # step cycles a second: an unhurried little walk
-TROT_HZ = (3.2, 5.5)     # a trot: brisker, quicker still on a long trip...
+WALK_HZ = 1.6            # step cycles a second: an unhurried little walk (2.8 was a scurry)
+TROT_HZ = (2.0, 3.0)     # a trot: brisker, quicker still on a long trip...
 TROT_S = 3.0             # ...so that it takes about this long, if it can
 FIDGET_MIN_S, FIDGET_MAX_S = 14.0, 38.0
 WANDER_MIN_S, WANDER_MAX_S = 12.0, 30.0   # on the canvas: a little outing now and then
@@ -657,6 +660,15 @@ def _alive(obj) -> bool:
         return True
 
 
+
+def _krita_is_active() -> bool:
+    """Is one of Krita's windows the active one (not another program's)?"""
+    try:
+        app = QApplication.instance()
+        return app is None or app.applicationState() == Qt.ApplicationActive
+    except Exception:  # pragma: no cover - never let the probe break anything
+        return True
+
 class Lumen(QWidget):
     """The light sprite.
 
@@ -731,6 +743,17 @@ class Lumen(QWidget):
         self._last_spoke = -1e9
         self._last_activity = clock()
         self._last_idea = -1e9
+        # Unasked acts (antics, chatter, outings, fidgets, dozing off) are
+        # numbered against what you last did: a sound inside one only plays
+        # if that act was given a voice when it began (one per
+        # AMBIENT_SOUND_GAP_S), however long after (a punchline) it comes.
+        self._seq = 0
+        self._user_seq = 0
+        self._act_seq = 0
+        self._act_voiced = False
+        self._ambient_sound_at = -1e9
+        # Is Krita the active window? Replaced by tests.
+        self.krita_active = _krita_is_active
         self._bubble_until = 0.0
         self._talk_until = 0.0
         self._pending: Optional[tuple] = None
@@ -754,6 +777,12 @@ class Lumen(QWidget):
         self._doze = QTimer(self)
         self._doze.setSingleShot(True)
         self._doze.timeout.connect(self._check_doze)
+        self._away = QTimer(self)
+        self._away.setSingleShot(True)
+        self._away.timeout.connect(self._on_away)
+        self._app = QApplication.instance()
+        if self._app is not None:
+            self._app.applicationStateChanged.connect(self._app_state_changed)
         self._bubble_timer = QTimer(self)
         self._bubble_timer.setSingleShot(True)
         self._bubble_timer.timeout.connect(self._bubble_done)
@@ -1100,8 +1129,80 @@ class Lumen(QWidget):
         self._save()
 
     def _sound(self, name: str) -> None:
-        if self.enabled and not self.drawing and self.isVisible():
-            self.sounds.play(name)
+        if not (self.enabled and not self.drawing and self.isVisible()
+                and self.krita_active()):
+            return              # never while you're in another window
+        if self._act_seq > self._user_seq:          # inside something it does unasked
+            if not self._act_voiced:
+                return
+            if self._clock() - self._last_canvas < SOUND_QUIET_S:
+                return          # you're drawing: a pause between strokes isn't a break
+            self._ambient_sound_at = self._clock()
+        self.sounds.play(name)
+
+    def _you_did_something(self) -> None:
+        """You clicked, painted, used the panel: its next sounds answer you."""
+        self._seq += 1
+        self._user_seq = self._seq
+
+    def _unasked(self) -> None:
+        """It starts something on its own: a sound only now and then.
+        Something already under way (a tip you asked for, mid-flight) keeps
+        its own say."""
+        if self._later is not None or self._flight is not None or self._bubble_text:
+            return
+        self._seq += 1
+        self._act_seq = self._seq
+        self._act_voiced = self._clock() - self._ambient_sound_at >= AMBIENT_SOUND_GAP_S
+
+    # -- Krita in the background: it naps -----------------------------------
+    def _app_state_changed(self, state) -> None:
+        try:
+            if not self.enabled or not _alive(self._docker):
+                return
+            if state == Qt.ApplicationActive:
+                self._away.stop()
+            else:
+                self._away.start(int(AWAY_NAP_S * 1000))
+        except Exception:  # pragma: no cover - focus changes must never break Krita
+            pass
+
+    def _on_away(self) -> None:
+        """Krita has been in the background a while: curl up and nap,
+        quietly. Coming back doesn't wake it; the next thing you do does."""
+        if not self.enabled or self.asleep or self.krita_active():
+            return
+        cut = self._drop_tip_in_flight()
+        if cut is not None:
+            self._pending = ("tip", cut)        # said when you're back
+        self._end_tour_now()
+        self._later = None
+        self._moves.clear()
+        self._talk_until = 0.0
+        self._bubble_until = 0.0
+        self._bubble_text = ""
+        self.bubble.hide()
+        self.zap.stop()
+        if self.visiting or self._flight is not None or \
+                (self.canvas_mode and not self.at_home):
+            self._flight = None
+            self.visiting = False
+            self._go_home(fly=False)
+        self._fall_asleep()
+
+    def _fall_asleep(self) -> None:
+        if self.canvas_mode and self.at_home and self._flight is None:
+            # she sleeps on her spot, wherever she was left: clear of the
+            # canvas's scrollbars and status bar
+            self.pos_f = self.home_point()
+            self._place()
+        self.asleep = True
+        self._nap = self._rng.choice(self.NAPS)
+        self._last_stir = self._clock()
+        self.update()
+        if self.dreaming() and not self._frame.isActive():
+            self._frame.setInterval(IDLE_FRAME_MS)
+            self._frame.start()
 
     def eventFilter(self, obj, event):
         try:
@@ -1127,11 +1228,17 @@ class Lumen(QWidget):
         for t in (self._frame, self._fidget, self._doze, self._bubble_timer,
                   self._retry, self._relayout, self._idle_timer, self._unfade_timer,
                   self._welcome, self._wander, self._antic_timer, self._chat,
-                  self._gaze_timer):
+                  self._gaze_timer, self._away):
             try:
                 t.stop()
             except Exception:  # pragma: no cover
                 pass
+        if self._app is not None:
+            try:
+                self._app.applicationStateChanged.disconnect(self._app_state_changed)
+            except Exception:  # pragma: no cover - already gone
+                pass
+            self._app = None
         for obj in self._watched:
             if _alive(obj):
                 try:
@@ -1155,19 +1262,29 @@ class Lumen(QWidget):
     def _docker_on_right(self) -> bool:
         return self._docker_rect().center().x() > self._canvas_rect().center().x()
 
+    def _rest_wh(self):
+        """Its size once settled. On the canvas that is full size, even while
+        it is still growing back from a panel visit: a spot worked out for
+        the small size left it hanging over the scrollbars once it grew."""
+        if self.canvas_mode and not self._touring:
+            s = self.canvas_scale()
+            return int(round(self.BASE_W * s)), int(round(self.BASE_H * s))
+        return self.W, self.H
+
     def home_point(self) -> QPointF:
         """The canvas corner nearest the docker, low down and clear of the
         canvas's scrollbars."""
         cr = self._canvas_rect()
+        w, h = self._rest_wh()
         if self._home_frac is not None:
             return self._clamp_to_canvas(QPointF(cr.left() + self._home_frac[0] * cr.width(),
                                                  cr.top() + self._home_frac[1] * cr.height()))
         inset = self.HOME_INSET
         if self._docker_on_right():
-            x = cr.right() - inset - self.W / 2
+            x = cr.right() - inset - w / 2
         else:
-            x = cr.left() + inset + self.W / 2
-        y = cr.bottom() - inset - self.H / 2
+            x = cr.left() + inset + w / 2
+        y = cr.bottom() - inset - h / 2
         return QPointF(x, y)
 
     def _clamp_to_window(self, pt: QPointF) -> QPointF:
@@ -1182,8 +1299,9 @@ class Lumen(QWidget):
         # under her paws
         # (the top: clear of the document tabs, a little room over her ears)
         cr = self._canvas_rect().adjusted(8, self.TOP_INSET, -self.HOME_INSET, -self.HOME_INSET)
-        x = max(cr.left() + self.W / 2, min(pt.x(), cr.right() - self.W / 2))
-        y = max(cr.top() + self.H / 2, min(pt.y(), cr.bottom() - self.H / 2))
+        w, h = self._rest_wh()
+        x = max(cr.left() + w / 2, min(pt.x(), cr.right() - w / 2))
+        y = max(cr.top() + h / 2, min(pt.y(), cr.bottom() - h / 2))
         return QPointF(x, y)
 
     def _to_parent(self, p_content: QPoint) -> QPoint:
@@ -1221,7 +1339,7 @@ class Lumen(QWidget):
             for t in (self._frame, self._fidget, self._doze, self._unfade_timer,
                       self._wander, self._welcome, self._retry, self._bubble_timer,
                       self._idle_timer, self._antic_timer, self._chat,
-                      self._gaze_timer):
+                      self._gaze_timer, self._away):
                 t.stop()
             self._drop_tip_in_flight()
             self._end_tour_now()
@@ -1251,6 +1369,7 @@ class Lumen(QWidget):
             return
         now = self._clock()
         self._last_activity = now
+        self._you_did_something()
         if self._idle_timer.isActive():
             self._idle_timer.start(int(IDEA_IDLE_S * 1000))
         if self.asleep:
@@ -1281,6 +1400,7 @@ class Lumen(QWidget):
         self._last_canvas = self._clock()
         self.drawing = bool(pressed)
         if pressed:
+            self._you_did_something()
             cut_short = self._drop_tip_in_flight()
             # Out of the way at once: fade, close the bubble, stop moving.
             self._moves.clear()
@@ -1328,6 +1448,7 @@ class Lumen(QWidget):
                 # The canvas release went elsewhere (Alt+Tab, a popup's
                 # grab): no stroke is on, so stop treating it as one.
                 self.note_canvas(False)
+            self._you_did_something()
             if self.asleep:
                 self._last_activity = self._clock()
                 self._wake()
@@ -1341,6 +1462,7 @@ class Lumen(QWidget):
         now = self._clock()
         if now - self._last_idea >= IDEA_GAP_S and \
                 now - self._last_activity >= IDEA_IDLE_S - 1.0:   # timers fire a little early
+            self._unasked()
             self.idea()
 
     def tip(self, key: str, force: bool = False) -> bool:
@@ -1434,7 +1556,8 @@ class Lumen(QWidget):
 
     # -- speaking -------------------------------------------------------------
     def _can_speak(self, force: bool = False) -> bool:
-        if not self.enabled or not self.isVisible() or self.drawing:
+        if not self.enabled or not self.isVisible() or self.drawing \
+                or not self.krita_active():
             return False
         now = self._clock()
         if now - self._last_canvas < CANVAS_QUIET_S:
@@ -1986,8 +2109,8 @@ class Lumen(QWidget):
     ANTICS = ("spin", "dance", "sneeze", "stretch", "scan", "juggle", "faint")
     # a cat's own: the stretch (a play bow), a yawn, a wash, kneading, a flop
     CAT_ANTICS = ("stretch", "yawn", "groom", "knead", "flop", "stretch", "yawn",
-                  "groom", "chest", "sneeze", "scan", "dance")
-    CAT_TRICKS = (("Walk", "walk"), ("Stretch", "stretch"), ("Yawn", "yawn"),
+                  "groom", "chest", "sneeze", "scan")   # (no dance: it rocks)
+    CAT_TRICKS = (("Walk", "walk"), ("Jump", "jump"), ("Stretch", "stretch"), ("Yawn", "yawn"),
                   ("Wash", "groom"), ("Chest wash", "chest"), ("Knead", "knead"),
                   ("Flop over", "flop"))
     # Big ones cross the canvas or make a scene: canvas only, rarer, and only
@@ -2000,6 +2123,7 @@ class Lumen(QWidget):
     def _idle_and_free(self) -> bool:
         """Awake, seen, not busy with anything: free for a bit of fun."""
         return (self.enabled and self.isVisible() and not self.drawing
+                and self.krita_active()
                 and not self.asleep and self.alpha > 0.9 and self._flight is None
                 and self._later is None and not self.visiting and not self._touring
                 and not self._bubble_text and self._drag_from is None)
@@ -2010,6 +2134,7 @@ class Lumen(QWidget):
     def _on_antic(self) -> None:
         try:
             if self._idle_and_free():
+                self._unasked()
                 quiet = self._clock() - self._last_canvas >= CHAT_QUIET_S
                 if self.canvas_mode and quiet and self._rng.random() < 0.25:
                     self.antic(self._rng.choice(("bounce", "bounce", "zoomies",
@@ -2023,10 +2148,26 @@ class Lumen(QWidget):
         """A little bit of silliness. Returns what it did."""
         cat = not self.skin.flies
         name = name or self._rng.choice(self.CAT_ANTICS if cat else self.ANTICS)
+        if self._touring and self.canvas_mode:
+            # picked while it was off in the panel touching a control: the
+            # visit is over. Home first, full size again on the way, then
+            # the trick. (Started there, the trick dropped the visit's way
+            # out, and it stayed small.)
+            self._touring = False
+            self._later = None
+            self._scale_anim = (self.S, self.canvas_scale(), self._clock(),
+                                WANDER_FLIGHT_S * 0.8)
+            self.perch = None
+            self.at_home = True
+            self._fly_to(self.home_point(), then=lambda: self.antic(name),
+                         seconds=WANDER_FLIGHT_S)
+            return name
         if cat and name in ("stretch", "yawn", "groom", "chest", "knead", "flop"):
             self._cat_move(name)
         elif cat and name == "walk":
             self._walk_about()
+        elif cat and name == "jump":
+            self._jump()
         elif name == "spin":
             self._play("spin", 0.9)
             self._play("hop", 0.7)
@@ -2120,6 +2261,18 @@ class Lumen(QWidget):
                                         self._then(2.0, self._wander_home)),
                      seconds=FLIGHT_S, arc=0.0)
 
+    def _jump(self) -> None:
+        """A walker's pounce: a crouch, a leap along the floor, and a leap
+        back (in the panel: a hop to another spot)."""
+        if not self.canvas_mode:
+            self.hop_somewhere()
+            return
+        home = self.home_point()
+        side = -1 if self._docker_on_right() else 1
+        out = self._clamp_to_canvas(home + QPointF(side * self._rng.uniform(60.0, 90.0)
+                                                   * self.S, 0))
+        self._chain([out, home], seconds=0.55, arc=46.0)
+
     def _zoomies(self) -> None:
         """A few fast laps round its home spot."""
         home = self.home_point()
@@ -2199,7 +2352,8 @@ class Lumen(QWidget):
         """Now and then, unasked: a remark or a joke. Never while you draw,
         and only once the canvas has been quiet a while."""
         try:
-            if not self.chatty or not self.enabled or self.drawing:
+            if not self.chatty or not self.enabled or self.drawing \
+                    or not self.krita_active():
                 return
             now = self._clock()
             if now - self._last_canvas < CHAT_QUIET_S or self._bubble_text:
@@ -2210,6 +2364,7 @@ class Lumen(QWidget):
                 return
             if not self._idle_and_free():
                 return
+            self._unasked()
             roll = self._rng.random()
             if roll < 0.25 and self.offer_tip():
                 pass
@@ -2308,7 +2463,9 @@ class Lumen(QWidget):
             if (self.canvas_mode and self.enabled and self.at_home and not self.visiting
                     and not self.drawing and not self.asleep and self.alpha > 0.9
                     and not self._bubble_text and self._flight is None
-                    and self._later is None and self._drag_from is None):
+                    and self._later is None and self._drag_from is None
+                    and self.krita_active()):
+                self._unasked()
                 home = self.home_point()
                 roll = self._rng.random()
                 if roll < 0.4:
@@ -2422,6 +2579,10 @@ class Lumen(QWidget):
             self._scale_anim = None
             if self.canvas_mode:
                 self._set_scale(self.canvas_scale())
+                if self._flight is None:      # grown in place: still clear of the edges
+                    self.pos_f = (self.home_point() if self.at_home
+                                  else self._clamp_to_canvas(self.pos_f))
+                    self._place()
 
     def _rub_edge(self) -> None:
         self._play("rub", 1.6)
@@ -2438,7 +2599,8 @@ class Lumen(QWidget):
 
     def _on_fidget(self) -> None:
         if self.enabled and not self.drawing and not self.asleep and self.isVisible() \
-                and self.alpha > 0.9:
+                and self.alpha > 0.9 and self.krita_active():
+            self._unasked()
             roll = self._rng.random()
             if not self.skin.flies and roll < 0.4:
                 # a cat's tail is never still for long: a swish, an ear flick
@@ -2468,25 +2630,29 @@ class Lumen(QWidget):
         if idle >= DOZE_AFTER_S and not self.asleep and not self.skin.flies \
                 and self._later is None and "yawn" not in self._moves and not self.drawing:
             # a big yawn first, then she curls into a loaf
+            self._unasked()
             self._play("yawn", self.CAT_MOVE_S["yawn"])
             self._sound("yawn")
             self._then(self.CAT_MOVE_S["yawn"] * 0.9, self._check_doze)
             self._doze.start(int(DOZE_AFTER_S * 1000))
             return
-        if idle >= DOZE_AFTER_S and not self.asleep:
-            self.asleep = True
-            self._nap = self._rng.choice(self.NAPS)
-            self._last_stir = self._clock()
+        if idle >= DOZE_AFTER_S and not self.asleep and not self.drawing:
+            if "yawn" not in self._moves:
+                self._unasked()             # (after a yawn: the same act)
             self._sound("doze")
-            self.update()
-            if self.dreaming() and not self._frame.isActive():
-                self._frame.setInterval(IDLE_FRAME_MS)
-                self._frame.start()
-        self._doze.start(int(DOZE_AFTER_S * 1000))
+            self._fall_asleep()
+        # Check again when it could next be time (not a whole period late).
+        left = DOZE_AFTER_S - idle if idle < DOZE_AFTER_S else DOZE_AFTER_S
+        self._doze.start(int(max(1.0, left) * 1000))
 
     def _wake(self, stretch: bool = True) -> None:
         self.asleep = False
-        self._sound("wake")
+        # A chirp on waking, but only now and then: it naps often now.
+        # (not when your drawing woke it: you're back at work)
+        if self._clock() - self._ambient_sound_at >= AMBIENT_SOUND_GAP_S \
+                and self._clock() - self._last_canvas >= SOUND_QUIET_S:
+            self._ambient_sound_at = self._clock()
+            self._sound("wake")
         self._play("blink", 0.3)
         self._play("flap", 0.6)
         if stretch and not self.skin.flies:
@@ -2509,6 +2675,7 @@ class Lumen(QWidget):
 
     # -- mouse (through the hit pad) -------------------------------------------
     def _press(self, event):
+        self._you_did_something()
         if event.button() == Qt.LeftButton:
             self._drag_from = event.pos()
             self._dragged = False
@@ -2680,6 +2847,7 @@ class Lumen(QWidget):
 
     def pet(self) -> None:
         self._last_activity = self._clock()
+        self._you_did_something()
         if self.asleep:
             self._wake(stretch=False)
         self._play("happy", 1.2)
@@ -2742,6 +2910,10 @@ class Lumen(QWidget):
         snd.setChecked(self.sounds.enabled)
         snd.toggled.connect(self._sound_from_menu)
         menu.addAction("Hide %s" % self.skin.name, self._hide_from_menu)
+        # Timers keep running while the menu is open, so a wander can start
+        # an unasked act meanwhile. Qt hides the menu before it runs the item
+        # you picked: mark that moment as yours, so your pick keeps its sound.
+        menu.aboutToHide.connect(self._you_did_something)
         menu.exec_(pos)
         menu.deleteLater()
 
@@ -2852,7 +3024,10 @@ class Lumen(QWidget):
         flap_env = 1.0 if (flying or carried) else max(
             self._env("flap"), 0.3 * self._bob_amount())
         side = self._rub_side()
-        lean = rub * math.sin(now * 9.0) * 0.5 * side - rub * 0.5 * side
+        # a nuzzle: the sprite rocks into its neighbour; a cat doesn't rock
+        # side to side (Vye), so for her it's only the soft squash below
+        lean = (rub * math.sin(now * 9.0) * 0.5 * side - rub * 0.5 * side
+                if self.skin.flies else 0.0)
         flap = math.sin(now * 38.0) * flap_env
         breath = 0.12 * math.sin(now * 1.3) if self.asleep else 0.0
         glow = (0.55 + breath if self.asleep else 1.0) + 0.5 * bright + 0.25 * happy
