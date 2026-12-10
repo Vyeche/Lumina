@@ -104,6 +104,30 @@ note in the PR description about how it was verified (suite + in-Krita if
 it touches the UI). Issues are equally welcome — a screenshot plus the
 relevant `lumina_log.txt` lines is the fastest way to a fix.
 
+Issues and pull requests start in plain words and get more technical
+further down, so anyone can tell what is being fixed or added. The
+templates set this out; if you write the body yourself (with `gh`, `tea`
+or the API, as AI agents and bots do), follow the same order:
+
+1. **In plain words**: one or two sentences anyone could follow, with no
+   code names, file names or abbreviations. What changes for someone using
+   Lumina, or what goes wrong today.
+2. **Type**: one of Bug fix, New feature, Improvement, Docs, Maintenance
+   (dependencies, CI, tooling) or Security.
+3. **Who notices**: people painting with Lumina, contributors, or nobody
+   (internal only).
+4. **Why**: the problem or need, in everyday terms.
+5. **What changed** (pull request), **What you'd like** (feature) or
+   **Steps to see it** (bug): a short list.
+6. **How it was checked**: tests, a check in Krita, screenshots.
+7. **Technical details**: files, functions, logs, links, issue numbers.
+   Jargon belongs here, and only here.
+
+Titles say the outcome in plain words. Keep the Conventional Commits
+prefix, but make the words after it plain: "fix: the helper no longer
+freezes when Krita is minimised", not "fix(helper): debounce QTimer in
+_on_state".
+
 Contributors are credited in the README's Contributors section. A maintainer
 adds you by commenting `@all-contributors please add @name for code, doc` on
 your pull request or issue.

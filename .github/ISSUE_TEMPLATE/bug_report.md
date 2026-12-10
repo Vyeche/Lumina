@@ -6,32 +6,55 @@ labels: bug
 assignees: ''
 ---
 
-**Describe the bug**
-A clear and concise description of what went wrong.
+<!--
+Title: say what goes wrong in everyday words, for example
+"Colour wheel jumps back to red after I pick a colour from my painting".
+Fill this in from the top. Keep the first parts in everyday words, with no
+code names, file names or abbreviations. Technical details go at the bottom.
+-->
 
-**To Reproduce**
-Steps to reproduce the behavior:
-1. Open Krita with the Lumina docker visible...
+## In plain words
+
+<!-- One or two sentences anyone could follow: what goes wrong today? -->
+
+## Type
+
+Bug fix
+
+## Who notices
+
+<!-- Pick one: people painting with Lumina · contributors · nobody (internal only) -->
+
+## Why it matters
+
+<!-- What it stops you doing, or how it spoils your painting. -->
+
+## Steps to see it
+
+1. Open Krita with the Lumina panel visible...
 2. ...
-3. See error / wrong behavior.
+3. ...
 
-**Expected behavior**
-What you expected to happen instead.
+**What you expected:**
 
-**Environment (please complete):**
-- Krita version: [e.g. 5.2.2]
-- Install type: [flatpak / native / Windows / macOS]
-- Lumina version: [e.g. 2.5.0 — from the release zip name]
-- OS: [e.g. Fedora 41, Windows 11]
+**What happened instead:**
 
-**Screenshots**
-If applicable — a screenshot of the panel plus canvas helps enormously.
+## How it was checked
 
-**Log lines**
-If applicable, paste the relevant lines from `lumina_log.txt` (next to the
-plugin files — under flatpak:
-`~/.var/app/org.kde.krita/data/krita/pykrita/Lumina/lumina_log.txt`).
-Slider drags log their values; external-color drags log `EXT_SUMMARY` lines.
+<!-- Does it happen every time? After restarting Krita? A screenshot of the
+panel and the canvas helps a lot. -->
 
-**Additional context**
-Anything else: presets involved, settings changed from defaults, etc.
+## Technical details
+
+- Krita version: <!-- e.g. 5.2.2 -->
+- Install type: <!-- flatpak / native / Windows / macOS -->
+- Lumina version: <!-- from the release zip name, e.g. 2.10.0 -->
+- OS: <!-- e.g. Fedora 41, Windows 11 -->
+- Presets or settings changed from the defaults:
+
+**Log lines:** if you can, paste the relevant lines from `lumina_log.txt`. It
+sits next to the plugin files; under flatpak that is
+`~/.var/app/org.kde.krita/data/krita/pykrita/Lumina/lumina_log.txt`. Slider
+drags log their values; external-colour drags log `EXT_SUMMARY` lines.
+
+<!-- Found a security problem? Please don't file it here: see SECURITY.md. -->
