@@ -36,10 +36,20 @@ from typing import Dict, List, Optional
 
 from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import (QBrush, QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen,
-                         QRadialGradient)
+                         QRadialGradient, QTransform)
 
 # how far her body rolls with the flop's tail as it swings (degrees)
 FLOP_HEAVE_DEG = -5.0
+# walking, how far her hips sit up inside her body from HIP_Y (base units)
+BOW_NEAR_REACH = 4.0
+BOW_FAR_HIND_IN = 1.2
+WALK_HIP_IN = 1.8
+# the round top of a walking leg, drawn over her side (thigh, shoulder): as
+# wide as the leg's top, and how far in (0..1 of her) it melts into her
+JOINT_HIND_R = 5.2
+JOINT_FRONT_R = 3.8
+JOINT_MELT = 0.72
+JOINT_LINE = 0.55                        # its outline's weight
 
 
 @dataclass
@@ -553,7 +563,7 @@ class LunaSkin(Skin):
             ty_ = mouth_at[1] + (circle[1] - mouth_at[1]) * wash
             gx, gy = 4.8, 19.4
             if up > 0.08:
-                rig["raised"] = (5.0, 9.0, gx + (tx_ - gx) * up, gy + (ty_ - gy) * up, up)
+                rig["raised"] = (5.0, 15.0, gx + (tx_ - gx) * up, gy + (ty_ - gy) * up, up)
                 rig["paws"] = [rig["paws"][0]]
             rig["head"][1] += 1.2 * up * (1 - wash)
             rig["head"][2] = (5.0 * (1 - wash) + 13.0 * wash) * up
@@ -1316,11 +1326,15 @@ class LunaSkin(Skin):
                 # the hip rides with the body; only the paw lifts, and the
                 # knee (or hock) folds as it does, smoothly, keeping the
                 # leg its length (it used to slide up into her, springily)
-                hip = (hx, self.HIP_Y + bob * 0.7)
+                # (inside her body and riding with it all the way: at HIP_Y,
+                # on her outline, the legs hung off the bottom of her)
+                hip = (hx, self.HIP_Y - WALK_HIP_IN + bob)
                 foot = (hx + fx, g - 1.2 - lift)
                 fold = lift / lift_h
                 rig["legs"].append((hip, foot, near, 0.4 + 0.9 * fold))
-            rig["tail_y"] = bob * 0.6 - lift
+            # (not "- lift": that was the last paw's lift, left over from the
+            # loop above, and jerked her tail up off her back as it rose)
+            rig["tail_y"] = bob * 0.6
             return rig
         legs = {k: [hx, self.HIP_Y, hx, g - 1.2, near, 0.0]
                 for k, (hx, near) in dict(bf=(-7.5, False), ff=(6.5, False),
@@ -1331,10 +1345,16 @@ class LunaSkin(Skin):
                      if p > 0.72 else 0.0)
             hold = self._bump(p, 0.3, 0.6)
             for key in ("ff", "fn"):
-                legs[key][1] += 4.5 * k
-                legs[key][2] += 9.5 * k + (0.8 if key == "fn" else 0.0) * k
+                legs[key][1] += 2.5 * k
+                # (the near paw reaches further: under her chin, right behind
+                # the far one, it was hidden and she seemed one leg short)
+                legs[key][2] += 9.5 * k + (BOW_NEAR_REACH if key == "fn" else 0.0) * k
             for key in ("bf", "bn"):
                 legs[key][1] -= 3.8 * k
+            # the far hind leg stands just inside the near one: right behind
+            # it, its edge showed as a second line down her back leg
+            legs["bf"][0] += BOW_FAR_HIND_IN
+            legs["bf"][2] += BOW_FAR_HIND_IN
             rig["body"][4] = 16.0 * k + 6.0 * shake
             rig["body"][1] += 1.4 * k
             rig["head"][0] += 3.5 * k
@@ -1520,7 +1540,10 @@ class LunaSkin(Skin):
         # walking, leaping and landing, her near legs come out from under her
         # body with the haunch drawn over the hind one (drawn over her side,
         # fading in from the hip, they looked short and loose)
-        tucked = walking or pose.act in ("air", "land")
+        tucked = walking or pose.act in ("air", "land", "bow", "crouch")
+
+        def tucks(hip) -> bool:
+            return tucked
         # lying on her side, her hind legs stay under her and only the near
         # paw peeks out (as in her naps): a leg drawn over her side, or
         # reaching back past her rump, left doubled and broken lines there
@@ -1544,6 +1567,7 @@ class LunaSkin(Skin):
 
         def leg(hip, foot, near, bend, paw=True, slim=False):
             hind = hip[0] < 0
+            tuck = tucks(hip)
             hip, foot = QPointF(*hip), QPointF(*foot)
             if walking:
                 # each step reads: a soft shadow under a planted paw,
@@ -1555,12 +1579,13 @@ class LunaSkin(Skin):
                     p.drawEllipse(QPointF(foot.x() + 0.9, self.GROUND + 0.9),
                                   3.9 * (0.7 + 0.3 * down), 0.95)
             # the hind leg's hock juts back; the foreleg's elbow sits under her
-            haunch = tucked and near and hind
+            haunch = tuck and near and hind
             shape = self._limb(p, hip, foot,
                                bend=(-1.2 if hind else 1.2) * bend - (0.9 if hind else 0.0),
                                w0=3.3 if slim else ((5.2 if near else 4.4) if hind else 3.8),
                                w1=2.9, near=near,
-                               hock=hind and not haunch and not self.flopped(pose))
+                               hock=hind and not haunch and not self.flopped(pose),
+                               fade=not (tuck and near))
             if paw:
                 at = QPointF(foot.x() + 0.9, foot.y() + 0.5)
                 beans = rig.get("beans", 0.0) if (near and hind) else 0.0
@@ -1570,30 +1595,52 @@ class LunaSkin(Skin):
                 if walking and not near:
                     # the far paws sit back in the shade, apart from the near ones
                     p.setPen(Qt.NoPen)
-                    p.setBrush(QColor(128, 116, 126, 44))
+                    p.setBrush(QColor(128, 116, 126, 95))
                     p.drawEllipse(at, 3.6, 2.4)
+            return shape
 
 
-        def haunch_over(hip):
-            # a round haunch over the top of the near hind leg, drawn over
-            # her side: the leg comes out from under it as one shape
-            hip = QPointF(*hip)
-            thigh = QPointF(hip.x() - 0.6, hip.y() - 1.6)
-            # (its front melts into her flank: a hard edge there, against the
-            # belly's shade, made it look like a disc stuck on)
-            fill = QRadialGradient(QPointF(thigh.x() - 1.6, thigh.y() - 0.6), 6.6)
-            fill.setColorAt(0.0, self.CREAM)
-            fill.setColorAt(0.55, QColor(245, 238, 229))
-            fill.setColorAt(0.8, QColor(245, 238, 229, 170))
-            fill.setColorAt(1.0, QColor(245, 238, 229, 0))
+        body_xf = QTransform()
+        body_xf.translate(bx, by + bry)
+        body_xf.rotate(brot)
+        body_xf.scale(2.0 - rig["sq"], rig["sq"])
+        body_xf.translate(0, -bry)
+        body_path = QPainterPath()
+        body_path.addEllipse(QPointF(0, 0), brx, bry)
+        body_path = body_xf.map(body_path)
+
+        def joint_over(hip, foot, front, limb):
+            """The round top of a walking leg (a thigh, or a shoulder), as wide
+            as the leg, drawn over her side: where the leg leaves her it turns
+            with the leg, and the leg's flat top, which stuck out behind her
+            as it swung, is rounded off. Solid wherever it stands out past
+            her, melting into her well inside her outline; outlined, finely,
+            only where it stands out past both her and the leg. (A disc fixed
+            at the hip read as a bottom; an oval down the leg, part clear,
+            let the background through and made the leg a pale club.)"""
+            r = JOINT_FRONT_R if front else JOINT_HIND_R
+            top = QPainterPath()
+            top.addEllipse(QPointF(*hip), r, r)
+            fill = QRadialGradient(QPointF(0, 0), brx)
+            fill.setColorAt(0.0, QColor(245, 238, 229, 0))
+            fill.setColorAt(JOINT_MELT, QColor(245, 238, 229, 0))
+            fill.setColorAt(0.94, QColor(245, 238, 229, 255))
+            fill.setColorAt(1.0, QColor(245, 238, 229, 255))
+            brush = QBrush(fill)
+            brush.setTransform(QTransform().scale(1.0, bry / brx) * body_xf)
             p.setPen(Qt.NoPen)
-            p.setBrush(fill)
-            p.drawEllipse(thigh, 5.0, 5.0)
-            p.setPen(QPen(self.LINE, 0.8, Qt.SolidLine, Qt.RoundCap))
+            p.setBrush(brush)
+            p.drawPath(top)
+            outside = QPainterPath()
+            outside.addRect(QRectF(-60, -60, 120, 120))
+            p.save()
+            p.setClipPath(outside.subtracted(body_path).subtracted(limb))
+            p.setPen(QPen(self.LINE, JOINT_LINE, Qt.SolidLine, Qt.RoundCap))
             p.setBrush(Qt.NoBrush)
-            p.drawArc(QRectF(thigh.x() - 5.0, thigh.y() - 5.0, 10.0, 10.0),
-                      115 * 16, 135 * 16)          # its back and lower edge
+            p.drawPath(top)
+            p.restore()
 
+        limbs = {}
         # the far legs tuck under the body (its outline makes the join)
         self._far_shade = walking
         for hip, foot, near, bend in rig["legs"]:
@@ -1610,8 +1657,8 @@ class LunaSkin(Skin):
             # outline makes a clean join, where a leg drawn over her side,
             # fading in from the hip, showed a gap as it swung
             for hip, foot, near, bend in rig["legs"]:
-                if near:
-                    leg(hip, foot, near, bend)
+                if near and tucks(hip):
+                    limbs[tuple(hip)] = leg(hip, foot, near, bend)
         # body: round, plush and low, rolling and squashing with each step
         p.save()
         p.translate(bx, by + bry)
@@ -1652,10 +1699,19 @@ class LunaSkin(Skin):
             out = 1.3 + 0.5 * math.sin(i * 2.1) + bounce
             tip = QPointF(qm.x() + out * (0.8 - 0.3 * tm), qm.y() + out * (0.25 + 0.6 * tm))
             bib.quadTo(tip, q1)
+        locks = QPainterPath(bib)
         bib.cubicTo(QPointF(brx - 5.0, 2), QPointF(brx - 6.5, -2), QPointF(brx - 7.0, -bry + 2.5))
-        p.setPen(QPen(QColor(190, 176, 168, 140), 0.45, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.setBrush(QColor(255, 252, 244))
+        # it melts into her chest from behind: filled solid and outlined all
+        # round, its straight back edge cut across her belly like a panel
+        soft = QLinearGradient(QPointF(brx - 7.5, 0), QPointF(brx - 2.5, 0))
+        soft.setColorAt(0.0, QColor(255, 252, 244, 0))
+        soft.setColorAt(1.0, QColor(255, 252, 244))
+        p.setPen(Qt.NoPen)
+        p.setBrush(soft)
         p.drawPath(bib)
+        p.setPen(QPen(QColor(190, 176, 168, 140), 0.45, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(locks)
         p.setPen(Qt.NoPen)
         p.restore()
         # the near legs come over it: a haunch and a shoulder on her side
@@ -1664,10 +1720,15 @@ class LunaSkin(Skin):
             if near and lying and hip[0] < 0:
                 self._mitten(p, outline, QPointF(foot[0] + 0.9, foot[1] + 0.5), 1.0,
                              beans=rig.get("beans", 0.0))
-            elif near and not tucked:
+            elif near and not tucks(hip):
                 leg(hip, foot, near, bend)
-            elif near and tucked and hip[0] < 0:
-                haunch_over(hip)
+            elif near:
+                joint_over(hip, foot, hip[0] >= 0, limbs[tuple(hip)])
+                if pose.act == "crouch":
+                    # crouched low, her body comes down over her paws: they
+                    # stay on top, tucked in at the front of her
+                    self._mitten(p, outline, QPointF(foot[0] + 0.9, foot[1] + 0.5), 1.0,
+                                 join=limbs[tuple(hip)])
         # the flop's curl, lying along her hip and flank: drawn over her
         # (and her near legs), all but its root, so the seam falls on her
         # outline; it comes in as it arcs down over her back
@@ -1718,7 +1779,8 @@ class LunaSkin(Skin):
         p.restore()
 
     def _limb(self, p: QPainter, hip: QPointF, foot: QPointF, bend: float,
-              w0: float, w1: float, near: bool, hock: bool = False) -> QPainterPath:
+              w0: float, w1: float, near: bool, hock: bool = False,
+              fade: bool = True) -> QPainterPath:
         """A plush leg: full at the shoulder or thigh, a soft swell at the
         knee, slimming to the wrist, cream going to the white of the mitten.
         A far leg is drawn under the body and outlined all round; a near
@@ -1767,7 +1829,8 @@ class LunaSkin(Skin):
             grad.setColorAt(0.0, top)
             grad.setColorAt(0.5, top)
             grad.setColorAt(1.0, low)
-            line.setAlpha(int(line.alpha() * 0.8))
+            # (walking, softer still, so they don't tangle with the near legs)
+            line.setAlpha(int(line.alpha() * (0.5 if getattr(self, "_far_shade", False) else 0.8)))
             p.setPen(QPen(line, 0.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             p.setBrush(grad)
             p.drawPath(shape)
@@ -1775,7 +1838,9 @@ class LunaSkin(Skin):
             return shape
         clear = QColor(top)
         clear.setAlpha(0)
-        grad.setColorAt(0.0, clear)                   # melts into her side
+        # melts into her side (one drawn behind her body doesn't: its clear
+        # top showed as a gap between her and the leg)
+        grad.setColorAt(0.0, clear if fade else top)
         grad.setColorAt(0.18, top)
         grad.setColorAt(0.5, top)
         grad.setColorAt(1.0, low)
@@ -1800,8 +1865,15 @@ class LunaSkin(Skin):
         ink.setColorAt(0.3, line)
         ink.setColorAt(1.0, line)
         for edge, width in ((back, 0.85), (front, 0.75)):
-            p.setPen(QPen(QBrush(ink), width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            p.drawPath(smooth(edge))
+            if fade:
+                p.setPen(QPen(QBrush(ink), width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                p.drawPath(smooth(edge))
+                continue
+            # walking (drawn behind her), the line thins as it goes down to
+            # the paw: at one weight all the way it read heavy beside her body
+            for (i0, i1), k_ in zip(((0, 4), (3, 8), (7, n + 1)), (0.8, 0.65, 0.5)):
+                p.setPen(QPen(QBrush(ink), width * k_, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                p.drawPath(smooth(edge[i0:i1]))
         p.setPen(Qt.NoPen)
         return shape
 

@@ -60,6 +60,14 @@ TIP_SHOW_S = 14.0
 TIP_HOLD_S = 600.0         # a tip stays up until a click, or at most this long
 REACTION_SHOW_S = 7.0
 DOZE_AFTER_S = 90.0        # nothing from you this long -> it dozes
+# Luna sitting: points round her outline (base units about her origin).
+# Fainting, she topples about her middle and her lowest point stays on the
+# floor, so she lies down inside her frame.
+CAT_SIT_OUTLINE = ((21.2, -2.2), (20.5, 9.0), (19.5, 11.8), (12.8, 21.8), (11.2, 22.5),
+                   (10.0, 22.8), (-11.5, 22.5), (-12.8, 22.0), (-13.8, 20.8),
+                   (-10.8, -17.0), (-10.2, -18.8), (10.0, -18.8), (20.8, -3.5))
+CAT_SIT_MID = 2.0         # half way between her ears and her paws
+CAT_FLOOR = 22.8          # her paws' underside
 AWAY_NAP_S = 5.0           # Krita not the active window this long -> it naps, quietly
 AMBIENT_SOUND_GAP_S = 300.0  # what it does unasked makes a sound at most this often
 IDEA_IDLE_S = 45.0         # pointer resting in the docker, no clicks
@@ -69,6 +77,10 @@ CROUCH_S = 0.42          # a walker crouches, eyes on the spot, before it pounce
 TROT_FROM = 100.0        # a walk longer than this (base units) breaks into a trot
 WALK_HZ = 1.6            # step cycles a second: an unhurried little walk (2.8 was a scurry)
 TROT_HZ = (2.0, 3.0)     # a trot: brisker, quicker still on a long trip...
+BOUNCE_ARC = 30.0        # a cat's bounce: leaps this high (base units)
+DASH_HZ = 4.2            # zoomies: a flat-out dash
+TURN_S = 0.2             # a cat turning round (a quick narrow-and-widen)
+TURN_NARROW = 0.55       # ...this narrow at the start of it
 TROT_S = 3.0             # ...so that it takes about this long, if it can
 FIDGET_MIN_S, FIDGET_MAX_S = 14.0, 38.0
 WANDER_MIN_S, WANDER_MAX_S = 12.0, 30.0   # on the canvas: a little outing now and then
@@ -836,6 +848,8 @@ class Lumen(QWidget):
         self._walking = False        # a walker on its way along the ground
         self._trot = False           # ... at a trot (a long way to go)
         self._facing = 1.0           # which way a walker last went (it keeps facing it)
+        self._view = None            # side-on or facing you (and which way): turns ease
+        self._view_t = -1e9
         self._leap_due = None        # when a crouching walker springs, for its chirp
         self._drag_t0 = 0.0          # when the current carry began
         self._carry_mood = None      # "happy" or "sad" once carried too long
@@ -1172,6 +1186,8 @@ class Lumen(QWidget):
         quietly. Coming back doesn't wake it; the next thing you do does."""
         if not self.enabled or self.asleep or self.krita_active():
             return
+        LOG.info("helper naps: Krita in the background (flight=%s moves=%s)",
+                 self._flight is not None, sorted(self._moves))
         cut = self._drop_tip_in_flight()
         if cut is not None:
             self._pending = ("tip", cut)        # said when you're back
@@ -1830,7 +1846,7 @@ class Lumen(QWidget):
 
     def _fly_to(self, point: QPointF, then=None, seconds: float = FLIGHT_S,
                 arc: float = 26.0, pounce: bool = False,
-                crouch: float = CROUCH_S) -> None:
+                crouch: float = CROUCH_S, dash: bool = False) -> None:
         self._walking = False
         self._trot = False
         self._leap_due = None
@@ -1851,13 +1867,15 @@ class Lumen(QWidget):
                 # so her feet keep up with the ground
                 far = math.hypot(point.x() - self.pos_f.x(),
                                  point.y() - self.pos_f.y()) / max(0.01, self.S)
-                self._trot = far > TROT_FROM
+                self._trot = far > TROT_FROM or dash
                 cycle = getattr(self.skin, "step_cycle", lambda _t: 10.0)(self._trot)
-                if self._trot:
+                if dash:
+                    hz = DASH_HZ           # zoomies: flat out
+                elif self._trot:
                     hz = min(TROT_HZ[1], max(TROT_HZ[0], far / cycle / TROT_S))
                 else:
                     hz = WALK_HZ
-                seconds = max(0.5, far / (cycle * hz))
+                seconds = max(0.25 if dash else 0.5, far / (cycle * hz))
             else:
                 arc = max(arc, 34.0)
                 delay = crouch
@@ -2093,6 +2111,24 @@ class Lumen(QWidget):
         else:
             self._frame.stop()
 
+    def _turn(self, p: QPainter, pose, now: float) -> None:
+        """A cat turning (sideways to facing you, or round the other way)
+        narrows and widens again, quickly, instead of snapping to the new
+        view in one frame."""
+        side_on = getattr(self.skin, "side_on", None)
+        if side_on is None:
+            return
+        side = side_on(pose)
+        view = (side, pose.facing if side else 0.0)
+        if view != self._view:
+            if self._view is not None:
+                self._view_t = now
+            self._view = view
+        k = (now - self._view_t) / TURN_S
+        if 0.0 <= k < 1.0:
+            e = k * k * (3 - 2 * k)
+            p.scale(TURN_NARROW + (1.0 - TURN_NARROW) * e, 1.0)
+
     def _rub(self) -> None:
         """Nuzzle the neighbouring control (or the panel's edge), like a cat."""
         if self.at_home or (self.perch is not None and self.perch.neighbour is not None):
@@ -2126,7 +2162,13 @@ class Lumen(QWidget):
                 and self.krita_active()
                 and not self.asleep and self.alpha > 0.9 and self._flight is None
                 and self._later is None and not self.visiting and not self._touring
-                and not self._bubble_text and self._drag_from is None)
+                and not self._bubble_text and self._drag_from is None
+                and not self._doing_a_trick())
+
+    def _doing_a_trick(self) -> bool:
+        """In the middle of a trick: nothing unasked cuts in (a wander walked
+        her off mid-stretch, and the trick you picked seemed to do nothing)."""
+        return any(m in self._moves for m in self.TRICK_MOVES)
 
     def _schedule_antic(self) -> None:
         self._antic_timer.start(int(self._rng.uniform(ANTIC_MIN_S, ANTIC_MAX_S) * 1000))
@@ -2148,6 +2190,15 @@ class Lumen(QWidget):
         """A little bit of silliness. Returns what it did."""
         cat = not self.skin.flies
         name = name or self._rng.choice(self.CAT_ANTICS if cat else self.ANTICS)
+        LOG.info("trick %s (canvas=%s asleep=%s drawing=%s flight=%s later=%s touring=%s "
+                 "alpha=%.2f visible=%s)", name, self.canvas_mode, self.asleep, self.drawing,
+                 self._flight is not None, self._later is not None, self._touring,
+                 self.alpha, self.isVisible())
+        if self.asleep:
+            # asked for a trick while napping: she wakes up first (it played
+            # on top of her nap: a faint with her eyes shut, still curled up)
+            self._last_activity = self._clock()
+            self._wake(stretch=False)
         if self._touring and self.canvas_mode:
             # picked while it was off in the panel touching a control: the
             # visit is over. Home first, full size again on the way, then
@@ -2162,6 +2213,22 @@ class Lumen(QWidget):
             self._fly_to(self.home_point(), then=lambda: self.antic(name),
                          seconds=WANDER_FLIGHT_S)
             return name
+        if self._flight is not None and not self._walking:
+            # mid-leap: she lands first, then does it (stopped, she hung in the air)
+            start, end, t0, dur, _then = self._flight
+            self._flight = (start, end, t0, dur, lambda: self.antic(name))
+            self._later = None
+            return name
+        # a new trick takes over from whatever she was doing: a walk's next
+        # step, or the last trick's follow-up, used the same slot and cut it
+        # off (a countdown that stopped at "2...", and she walked on)
+        self._later = None
+        if self._flight is not None:
+            self._flight = None            # walking: she stops where she is
+            self._walking = self._trot = False
+            self._place()
+        for move in self.TRICK_MOVES:
+            self._moves.pop(move, None)     # and no two tricks drawn at once
         if cat and name in ("stretch", "yawn", "groom", "chest", "knead", "flop"):
             self._cat_move(name)
         elif cat and name == "walk":
@@ -2201,6 +2268,9 @@ class Lumen(QWidget):
         return name
 
     CAT_MOVE_S = dict(bow=2.6, yawn=1.8, groom=3.2, chest=2.6, knead=2.4, flop=3.6)
+    # what a trick plays, cleared when another trick starts
+    TRICK_MOVES = ("spin", "dance", "sneeze", "stretch", "juggle", "faint", "destruct",
+                   "scan", "bow", "yawn", "groom", "chest", "knead", "flop")
     # moves the skin draws (move name -> what the skin calls it), first wins
     CAT_ACTS = (("touch", "land"), ("crouch", "crouch"), ("flop", "flop"),
                 ("bow", "bow"), ("yawn", "yawn"), ("groom", "groom"),
@@ -2232,17 +2302,21 @@ class Lumen(QWidget):
         else:
             self._play(name, self.CAT_MOVE_S[name])
 
-    def _chain(self, points: List[QPointF], seconds, arc: float, each=None) -> None:
+    def _chain(self, points: List[QPointF], seconds, arc: float, each=None,
+               dash: bool = False, crouch: float = 0.22) -> None:
         """Fly through ``points`` one after another, then home."""
         def leg(i):
             if i > 0 and each is not None:
                 each(i - 1)
             if i >= len(points) or self.drawing:
+                if i < len(points):
+                    LOG.info("helper trip cut short at leg %d of %d: drawing", i, len(points))
                 self._wander_home()
                 return
             dur = seconds(points[i]) if callable(seconds) else seconds
             self._fly_to(points[i], then=lambda: leg(i + 1), seconds=dur, arc=arc,
-                         pounce=arc >= 40.0, crouch=0.22)   # a pounce, even on level ground
+                         pounce=arc >= 40.0, crouch=crouch,   # a pounce, even on level ground
+                         dash=dash)
         self.at_home = False
         leg(0)
 
@@ -2283,11 +2357,16 @@ class Lumen(QWidget):
                                                         math.sin(start + k * 1.05) * r * 0.6))
                    for k in range(12)]
             seconds = 0.17
-        else:   # a cat's zoomies: dashing back and forth along the floor
+        else:   # a cat's zoomies: dashing flat out back and forth along the floor,
+            # a skid and a little hop at each turn
             side = -1 if self._docker_on_right() else 1
             pts = [self._clamp_to_canvas(home + QPointF(side * d * r, 0))
-                   for d in (2.6, 0.4, 3.2, 1.0, 2.2, 0.0)]
-            seconds = 0.26
+                   for d in (3.4, 0.4, 4.2, 1.2, 3.0, 0.0)]
+            self._sound("wake")
+            self._play("happy", 4.0)
+            self._chain(pts, 0.26, arc=4.0, dash=True,
+                        each=lambda i: (self._play("hop", 0.3), self._play("land", 0.22)))
+            return
         self._sound("wake")
         self._play("happy", 3.5)
         self._chain(pts, seconds, arc=4.0)
@@ -2304,11 +2383,13 @@ class Lumen(QWidget):
                QPointF((left + right) / 2.0, bottom),
                QPointF(near_x, top + (bottom - top) * 0.35)]
         if not self.skin.flies:
-            # a walker pounces instead: big leaps along the floor and back
-            pts = [QPointF(left + (right - left) * f, bottom) for f in
-                   ((0.2, 0.5, 0.75) if self._docker_on_right() else (0.8, 0.5, 0.25))]
-            self._chain(pts, 0.6, arc=70.0, each=lambda i: (self._play("land", 0.25),
-                                                            self._sound("tick")))
+            # a walker bounds from wall to wall instead: big springy leaps,
+            # a squash as she lands at each wall and straight off again
+            far, near = (0.0, 1.0) if self._docker_on_right() else (1.0, 0.0)
+            pts = [self._clamp_to_canvas(QPointF(left + (right - left) * f, bottom))
+                   for f in (far, near, far * 0.75 + near * 0.25, near)]
+            self._chain(pts, 0.6, arc=BOUNCE_ARC * self.S, crouch=0.12,
+                        each=lambda i: (self._play("land", 0.25), self._sound("tick")))
             return
         speed = 900.0 * max(1.0, self.S / 1.5)
 
@@ -2464,7 +2545,7 @@ class Lumen(QWidget):
                     and not self.drawing and not self.asleep and self.alpha > 0.9
                     and not self._bubble_text and self._flight is None
                     and self._later is None and self._drag_from is None
-                    and self.krita_active()):
+                    and not self._doing_a_trick() and self.krita_active()):
                 self._unasked()
                 home = self.home_point()
                 roll = self._rng.random()
@@ -3105,9 +3186,22 @@ class Lumen(QWidget):
                 tilt = 90.0
             else:
                 tilt = 90.0 * (1.0 - (faint_p - 0.8) / 0.2)
-            p.translate(0, 8)
-            p.rotate(-tilt if self._docker_on_right_safe() else tilt)
-            p.translate(0, -8)
+            turn = -tilt if self._docker_on_right_safe() else tilt
+            if self.skin.flies:
+                p.translate(0, 8)
+                p.rotate(turn)
+                p.translate(0, -8)
+            else:
+                # a cat is tall and wide: toppled about her feet she swung out
+                # past the sprite's edge (paws and tail cut off). She goes
+                # over about her middle and comes down onto the floor.
+                mid = CAT_SIT_MID
+                c, s_ = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+                low = max(x * s_ + (y - mid) * c + mid for x, y in CAT_SIT_OUTLINE)
+                p.translate(0, CAT_FLOOR - low)
+                p.translate(0, mid)
+                p.rotate(turn)
+                p.translate(0, -mid)
         if spin_p is not None:                   # a barrel roll about its middle
             p.rotate(360.0 * spin_p * spin_p * (3 - 2 * spin_p))
         if zoom > 0.02:
@@ -3164,6 +3258,7 @@ class Lumen(QWidget):
             ear_x=self._ears.x(), perk=self._perk,
             act=act, act_p=act_p, trot=1.0 if (walk and self._trot) else 0.0,
             nap=self._nap)
+        self._turn(p, pose, now)
         self.skin.draw(p, pose)
         prop = self.look().get("prop", "none")
         if prop != "none":

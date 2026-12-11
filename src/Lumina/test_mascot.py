@@ -1492,6 +1492,164 @@ def test_every_trick_plays_draws_and_comes_home(name):
 
 
 @requires_qt
+@pytest.mark.parametrize("name", ["faint", "zoomies", "bounce", "destruct"])
+def test_a_trick_picked_while_luna_naps_wakes_her_first(name):
+    from Lumina import mascot_skins
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g.skin = mascot_skins.get("luna")
+    g._fade_to(1.0, 0.01)
+    _settle(g, clock, 0.3)
+    home = QPointF_(g.home_point())
+    g._fall_asleep()
+    assert g.antic(name) == name
+    assert not g.asleep                  # eyes open: not a faint in her sleep
+    for _ in range(150):
+        clock.t += 0.1
+        g._tick()
+        g.grab()
+    assert g.at_home and (g.pos_f - home).manhattanLength() < 3
+    assert name not in g._moves and g._later is None and g._flight is None
+
+
+@requires_qt
+@pytest.mark.parametrize("first", ["walk", "jump", "zoomies", "faint"])
+def test_a_trick_picked_mid_way_through_another_plays_out(first):
+    # Vye: "sometimes nothing works when I click on the trick": a walk's next
+    # step and the trick's own follow-up shared one slot, so a self-destruct
+    # picked mid-walk stopped at "2..." while she walked on
+    from Lumina import mascot_skins
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g.skin = mascot_skins.get("luna")
+    g._fade_to(1.0, 0.01)
+    _settle(g, clock, 0.3)
+    g.antic(first)
+    _settle(g, clock, 0.5)
+    g.antic("destruct")
+    said, poof = set(), 0.0
+    for _ in range(120):
+        clock.t += 0.1
+        g._tick()
+        poof = max(poof, g._prog("destruct") or 0.0)
+        said.add(g._bubble_text)
+    assert poof > 0.9 and "...just kidding!" in said, (first, poof, said)
+    assert "faint" not in g._moves
+
+
+@requires_qt
+def test_lunas_zoomies_dash_and_her_bounce_goes_wall_to_wall():
+    # Vye: "Zoomies does nothing. Bounce off the walls doesn't do anything":
+    # for her they were a plain walk and three small hops mid-floor
+    from PyQt5.QtCore import QPoint, QRect
+    from Lumina import mascot_skins
+    for name in ("zoomies", "bounce"):
+        clock = Clock()
+        win, d = _krita_like()
+        g = _lumen(d, clock)
+        g.skin = mascot_skins.get("luna")
+        g._fade_to(1.0, 0.01)
+        _settle(g, clock, 0.3)
+        central = win.centralWidget()
+        canvas = QRect(central.mapTo(win, QPoint(0, 0)), central.size())
+        g.antic(name)
+        xs, t = [], 0.0
+        while g._flight is not None or t < 0.5:
+            clock.t += 0.05
+            t += 0.05
+            g._tick()
+            xs.append(g.pos_f.x())
+            if name == "zoomies" and not g._walking:
+                break                              # back home
+        if name == "zoomies":
+            gone = sum(abs(b - a) for a, b in zip(xs, xs[1:]))
+            assert gone / g.S / t > 75, gone / g.S / t       # her walk was about 42
+        else:
+            w = g._rest_wh()[0]
+            assert min(xs) < canvas.left() + w and max(xs) > canvas.right() - w
+
+
+@requires_qt
+def test_luna_turns_round_instead_of_snapping():
+    # Vye: at the end of her stretch she snapped from side-on to facing you
+    from Lumina import mascot_skins
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g.skin = mascot_skins.get("luna")
+    g._fade_to(1.0, 0.01)
+    _settle(g, clock, 0.3)
+    g.antic("stretch")
+    _settle(g, clock, 1.0)
+    while "bow" in g._moves:
+        clock.t += 0.02
+        g._tick()
+        g.grab()
+    g.grab()
+    assert g._view == (False, 0.0) and clock.t - g._view_t < 0.1   # turning now
+
+
+@requires_qt
+def test_nothing_unasked_cuts_into_a_trick():
+    # seen live: a wander walked Luna off a second into the stretch you'd
+    # picked, so the trick seemed to do nothing
+    from Lumina import mascot_skins
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g.skin = mascot_skins.get("luna")
+    g._fade_to(1.0, 0.01)
+    _settle(g, clock, 0.3)
+    g.antic("stretch")
+    _settle(g, clock, 1.2)                   # (past her yawn: nothing else waits)
+    g._rng.random = lambda: 0.1             # the roll that walks her off
+    g._on_wander()
+    g._on_antic()
+    assert "bow" in g._moves and g._flight is None
+
+
+def _edge_ink(img, band: int = 2, floor: bool = True) -> int:
+    """How many solid pixels touch the image's edges (the bottom one, her
+    floor, only if ``floor``)."""
+    from PyQt5.QtGui import QColor
+    w, h = img.width(), img.height()
+    n = 0
+    for x in range(w):
+        for y in list(range(band)) + (list(range(h - band, h)) if floor else []):
+            n += QColor.fromRgba(img.pixel(x, y)).alpha() > 200
+    for y in range(h):
+        for x in list(range(band)) + list(range(w - band, w)):
+            n += QColor.fromRgba(img.pixel(x, y)).alpha() > 200
+    return n
+
+
+@requires_qt
+@pytest.mark.parametrize("right", [True, False])
+def test_luna_faints_inside_her_frame(right, monkeypatch):
+    # toppled about her feet she swung out past the frame: her tail or
+    # paws were cut off at its edge
+    from Lumina import mascot_skins
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g.skin = mascot_skins.get("luna")
+    monkeypatch.setattr(g, "_docker_on_right_safe", lambda: right)
+    g._fade_to(1.0, 0.01)
+    _settle(g, clock, 0.3)
+    g.antic("faint")
+    worst = 0
+    for _ in range(28):
+        clock.t += 0.1
+        g._tick()
+        p = g._prog("faint")
+        lying = p is not None and 0.35 <= p < 0.8     # (wobbling, her paws press the floor)
+        worst = max(worst, _edge_ink(g.grab().toImage(), band=1, floor=lying))
+    assert worst == 0
+
+
+@requires_qt
 def test_bounce_hits_a_canvas_corner():
     from PyQt5.QtCore import QPoint, QRect
     clock = Clock()
@@ -2562,6 +2720,54 @@ def test_lunas_walk_keeps_her_legs_on_and_her_back_level():
             if prev is not None:                   # knees fold smoothly: no snap
                 assert max(abs(a - b) for a, b in zip(bends, prev)) < 0.1
             prev = bends
+
+
+@requires_qt
+def test_lunas_walking_legs_start_inside_her_and_her_tail_stays_on():
+    # Vye: "the legs look disconnected ... like they're not attached", and
+    # trotting "the tail is in the wrong place, or detached": her hips sat
+    # on her outline (just outside it, trotting), and her tail rose with
+    # whichever paw was lifted last
+    import math
+    from Lumina.mascot_skins import LunaSkin, Pose
+    sk = LunaSkin()
+    for trot in (0.0, 1.0):
+        tails = []
+        for i in range(240):
+            rig = sk._side_rig(Pose(walk=2 * math.pi * i / 240 + 1e-3, trot=trot))
+            bx, by, brx, bry, _r = rig["body"]
+            for (hx, hy), _f, near, _b in rig["legs"]:
+                inside = 1.0 - ((hx - bx) / brx) ** 2 - ((hy - by) / bry) ** 2
+                assert inside > 0.2, (trot, i / 240, hx, near)
+            tails.append(rig["tail_y"])
+        # it bobs with her body (0.6 of it), no more: a paw's lift is 3+
+        assert max(tails) - min(tails) < 1.6, (trot, max(tails) - min(tails))
+
+
+@requires_qt
+def test_lunas_stretch_shows_both_front_paws():
+    # Vye: stretching, "one leg is missing in the front": the near paw sat
+    # right behind the far one, under her chin, and was hidden
+    from Lumina.mascot_skins import LunaSkin, Pose
+    sk = LunaSkin()
+    for i in range(8, 24):                       # down in the stretch
+        rig = sk._side_rig(Pose(act="bow", act_p=i / 40))
+        near = [f for h, f, n, _b in rig["legs"] if n and h[0] >= 0][0]
+        far = [f for h, f, n, _b in rig["legs"] if not n and h[0] >= 0][0]
+        assert near[0] - far[0] > 2.0, (i / 40, near, far)
+
+
+@requires_qt
+def test_lunas_washing_paw_has_an_arm():
+    # her paw at her mouth hid its whole arm (shoulder just under it), so it
+    # floated in front of her chest
+    import math
+    from Lumina.mascot_skins import LunaSkin, Pose
+    sk = LunaSkin()
+    for i in range(4, 19):
+        rig = sk._front_rig(Pose(act="groom", act_p=i / 40))
+        sx, sy, fx, fy, _up = rig["raised"]
+        assert math.hypot(fx - sx, fy - sy) > 6.0, i / 40
 
 
 @requires_qt
