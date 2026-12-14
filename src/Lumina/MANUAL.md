@@ -289,7 +289,8 @@ Pick one under **Settings → Helper**.
   juggle, faint, zoomies, bounce off the corners, or self-destruct (just
   kidding). Right-click → **Change helper** switches between Lumen and
   Luna. Carry it about too long and it gets happy, or cries. Its eyes
-  follow your pointer.
+  follow your pointer. A trick you pick always plays: it wakes Luna if
+  she is napping and takes over whatever she is doing.
 - **Luna** walks rather than flies, and trots when it is a long way. To go
   up or down she crouches, eyes on the spot, and pounces with a little
   chirp. She flicks her plume of a tail, goes limp like a real ragdoll when
