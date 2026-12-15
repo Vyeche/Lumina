@@ -41,8 +41,22 @@ from PyQt5.QtGui import (QBrush, QColor, QImage, QLinearGradient, QPainter, QPai
 # how far her body rolls with the flop's tail as it swings (degrees)
 FLOP_HEAVE_DEG = -5.0
 # walking, how far her hips sit up inside her body from HIP_Y (base units)
-BOW_NEAR_REACH = 4.0
+# her stretch: how much further each front paw reaches (base units), how far
+# in the far hind leg stands, how far forward under her rump the hind legs
+# stand, and how much their hocks bend back (a straight leg there cut her
+# rump off flat)
+BOW_NEAR_REACH = 0.0
+BOW_FAR_REACH = 4.0
 BOW_FAR_HIND_IN = 1.2
+BOW_HIND_UNDER = 2.0
+BOW_HOCK = 1.5
+BOW_WRIST_IN = 1.1
+CROUCH_HIND_IN = 2.2
+BOW_RUFF_UP = 0.5
+# how far the tail's root runs on in under her body (base units)
+TAIL_ROOT_IN = 4.0
+# a paw raised this far over its elbow has its leg below it (base units)
+RAISED_ARM_MIN = 3.5
 WALK_HIP_IN = 1.8
 # the round top of a walking leg, drawn over her side (thigh, shoulder): as
 # wide as the leg's top, and how far in (0..1 of her) it melts into her
@@ -738,7 +752,9 @@ class LunaSkin(Skin):
             self._draw_tail_front(p, tail_pose)
             p.restore()
         else:
+            self._tail_into = QPointF(*rig["body"][:2])
             self._draw_tail(p, tail_pose, rest=rig["tail_rest"])
+            self._tail_into = None
 
         # body: heavy and plush, low and soft; held up, she goes limp and long
         stretch = 2.4 * carried
@@ -759,13 +775,19 @@ class LunaSkin(Skin):
         legs = rig["rot"] == 0.0 and carried < 0.05 and loaf < 0.3
         if legs:
             for sx in (-1, 1):
-                self._mitten(p, outline, QPointF(10.0 * sx, 20.2), 0.8, -0.3)
-                p.setPen(QPen(QColor(self.LINE.red(), self.LINE.green(), self.LINE.blue(), 90),
+                # (the fold of her haunch; it fades as she lifts that front leg
+                # to wash: out in the open beside it, it was a stray line)
+                up = rig["raised"][4] if rig["raised"] is not None and sx > 0 else 0.0
+                p.setPen(QPen(QColor(self.LINE.red(), self.LINE.green(), self.LINE.blue(),
+                                     int(90 * max(0.0, 1.0 - 1.6 * up))),
                               0.6, Qt.SolidLine, Qt.RoundCap))
                 p.setBrush(Qt.NoBrush)
                 hip = QPainterPath(QPointF(12.0 * sx, 11.5))
                 hip.cubicTo(QPointF(9.0 * sx, 12.5), QPointF(7.6 * sx, 16.0), QPointF(8.2 * sx, 19.4))
                 p.drawPath(hip)
+                # (the paw goes over the fold of her haunch: under it, the fold
+                # ran on down across the paw)
+                self._mitten(p, outline, QPointF(10.0 * sx, 20.2), 0.8, -0.3)
             p.setPen(outline)
             p.setBrush(fur)
             for x, y, _sp in rig["paws"]:
@@ -866,8 +888,16 @@ class LunaSkin(Skin):
         # a paw raised to the face (grooming) goes over it
         if rig["raised"] is not None:
             sx_, sy_, fx, fy, up = rig["raised"]
-            arm = self._limb(p, QPointF(sx_, sy_), QPointF(fx, fy), bend=2.0 * up,
-                             w0=3.3, w1=2.5, near=True)
+            # lifting off the floor the leg still hangs down to the paw; up at
+            # her face it comes from below. (Always from below, the stub of a
+            # leg stuck out round a low paw, and the paw seemed to float)
+            arm = None
+            if fy < sy_ - RAISED_ARM_MIN:
+                arm = self._limb(p, QPointF(sx_ + 0.3, sy_ + 2.0), QPointF(fx, fy), bend=2.0 * up,
+                                 w0=3.3, w1=2.5, near=True)
+            elif fy > sy_ - 2.0:
+                arm = self._limb(p, QPointF(sx_, sy_ - 4.5), QPointF(fx, fy), bend=0.0,
+                                 w0=2.7, w1=2.5, near=True)
             self._mitten(p, outline, QPointF(fx, fy), 1.0, -0.6 * up, join=arm)
         p.restore()
 
@@ -1340,37 +1370,38 @@ class LunaSkin(Skin):
                 for k, (hx, near) in dict(bf=(-7.5, False), ff=(6.5, False),
                                           bn=(-7.5, True), fn=(6.5, True)).items()}
         if act == "bow":
-            k = self._ramp(p, 0.0, 0.28) * (1 - self._ramp(p, 0.58, 0.72))
-            shake = (math.sin(2 * math.pi * 6 * (p - 0.72) / 0.28) * (1 - (p - 0.72) / 0.28)
-                     if p > 0.72 else 0.0)
+            # one slow stretch: down, hold, and up once. (It ended in a quick
+            # shake, her body rocking to and fro: that read as humping)
+            k = self._ramp(p, 0.0, 0.28) * (1 - self._ramp(p, 0.58, 0.92))
+            rig["bow_k"] = k
             hold = self._bump(p, 0.3, 0.6)
             for key in ("ff", "fn"):
                 legs[key][1] += 2.5 * k
-                # (the near paw reaches further: under her chin, right behind
-                # the far one, it was hidden and she seemed one leg short)
-                legs[key][2] += 9.5 * k + (BOW_NEAR_REACH if key == "fn" else 0.0) * k
+                # (the far paw reaches a little past the near one: level, one
+                # hid the other and she seemed one leg short; with the near
+                # one ahead, only a sliver of the far one showed under it)
+                legs[key][2] += 9.5 * k + (BOW_NEAR_REACH if key == "fn" else BOW_FAR_REACH) * k
             for key in ("bf", "bn"):
                 legs[key][1] -= 3.8 * k
+                # under her rump: just behind it, the leg's straight back
+                # edge cut her rump off flat
+                legs[key][0] += BOW_HIND_UNDER * k
+                legs[key][2] += BOW_HIND_UNDER * k
+                legs[key][5] = BOW_HOCK * k
             # the far hind leg stands just inside the near one: right behind
             # it, its edge showed as a second line down her back leg
             legs["bf"][0] += BOW_FAR_HIND_IN
             legs["bf"][2] += BOW_FAR_HIND_IN
-            rig["body"][4] = 16.0 * k + 6.0 * shake
+            rig["body"][4] = 16.0 * k
             rig["body"][1] += 1.4 * k
             rig["head"][0] += 3.5 * k
             rig["head"][1] += 9.5 * k
-            rig["head"][2] = 8.0 * k + 14.0 * shake
-            # ...and the shake at the end: the ears flap, the fur fluffs up
-            fluff = abs(shake)
-            rig["face"].update(squint=1.0 if k > 0.5 or fluff > 0.3 else 0.0,
-                               ear_flat=0.4 * k + 0.5 * fluff,
-                               ear_x=0.35 + 1.4 * shake,
+            rig["head"][2] = 8.0 * k
+            rig["face"].update(squint=1.0 if k > 0.5 else 0.0, ear_flat=0.4 * k,
                                mouth=0.85 * self._bump(p, 0.32, 0.58))
-            rig["sq"] = 1.0 + 0.05 * fluff
-            rig["tail_y"] = 1.2 * shake
             rig["tail_rest"] = (-0.9 * k - 0.6 * (1 - k), -1.45 * k - 1.1 * (1 - k),
                                 -1.75 * k - 1.5 * (1 - k), -2.1 * k - 1.6 * (1 - k))
-            rig["jitter"] = max(0.25 * hold, 0.6 * fluff)
+            rig["jitter"] = 0.25 * hold
         elif act == "flop":
             # the signature ragdoll flop: down onto her side all at once,
             # heavy and limp on the floor (paws dangling, the tail lying
@@ -1437,21 +1468,24 @@ class LunaSkin(Skin):
             rig["dangle"] = 1.0 - 0.6 * k
         elif act == "crouch":
             k = self._ramp(p, 0.0, 0.45)
-            wig = 0.9 * math.sin(now * 24.0) * self._ramp(p, 0.4, 0.7)
+            # (low and still: a wiggle of her rear here read as humping)
             rig["body"][1] += 3.4 * k
-            rig["body"][0] += wig * 0.5
             rig["body"][4] = -3.0 * k
             for key in ("bf", "bn"):
                 legs[key][1] += 2.6 * k
-                legs[key][0] += wig
-                legs[key][2] += 2.5 * k + wig
+                legs[key][2] += 2.5 * k
+                # (folded this short, their thick tops stuck out under her rump)
+                legs[key][0] += CROUCH_HIND_IN * k
+            legs["bf"][0] += 0.6 * k
+            legs["bf"][2] += 0.6 * k
             for key in ("ff", "fn"):
                 legs[key][1] += 3.2 * k
             rig["head"][0] += 1.8 * k
             rig["head"][1] += 4.5 * k
             rig["face"].update(perk=k, look_x=1.8, look_y=-0.6 * k)
-            rig["tail_rest"] = (0.6, 0.35, 0.0, -0.5 + 0.6 * math.sin(now * 12.0) * k)
-            rig["tail_scale"] = 1.0 - 0.2 * k
+            # (low behind her there's no room for it: it bunched into a ball)
+            rig["tail_rest"] = (-0.4, -0.95, -1.5, -1.5)
+            rig["tail_scale"] = 1.0 - 0.12 * k
         elif act == "air":
             up = math.sin(math.pi * p)
             rig["body"][2] += 2.0
@@ -1504,8 +1538,8 @@ class LunaSkin(Skin):
             rig["body"][3] -= 0.6 * up
             rig["head"][1] -= self.WALK_LIFT * up
         for key in ("bf", "ff", "bn", "fn"):
-            hx, hy, fx, fy, near, _ = legs[key]
-            rig["legs"].append(((hx, hy), (fx, fy), near, rig.get("flop_bend", 0.4)))
+            hx, hy, fx, fy, near, bend = legs[key]
+            rig["legs"].append(((hx, hy), (fx, fy), near, bend or rig.get("flop_bend", 0.4)))
         return rig
 
     def _draw_side(self, p: QPainter, pose: Pose) -> None:
@@ -1549,6 +1583,7 @@ class LunaSkin(Skin):
         # reaching back past her rump, left doubled and broken lines there
         lying = self.flopped(pose)
         # the plume, held up over her back (drawn mirrored so it leans back)
+        here = p.transform()
         p.save()
         p.translate(bx + 1.2 + rig.get("tail_x", 0.0), by - 18.5 + rig["tail_y"])
         p.scale(-1, 1)
@@ -1561,8 +1596,10 @@ class LunaSkin(Skin):
             p.translate(-8.5, -14.5)
         tpose = pose.but(walk=pose.walk or 1e-3)
         self._tail_dx = rig.get("tail_x", 0.0)       # (its root moved back: the edge is nearer)
-        self._draw_tail(p, tpose, rest=rig["tail_rest"])
         tail_xf = p.transform()
+        self._tail_into = (tail_xf * here.inverted()[0]).inverted()[0].map(QPointF(bx, by))
+        self._draw_tail(p, tpose, rest=rig["tail_rest"])
+        self._tail_into = None
         p.restore()
 
         def leg(hip, foot, near, bend, paw=True, slim=False):
@@ -1580,10 +1617,14 @@ class LunaSkin(Skin):
                                   3.9 * (0.7 + 0.3 * down), 0.95)
             # the hind leg's hock juts back; the foreleg's elbow sits under her
             haunch = tuck and near and hind
+            # reaching flat along the floor, a wrist as thick as the paw is
+            # tall stuck out over it in a square corner
+            flat = abs(foot.x() - hip.x()) / max(1e-3, math.hypot(foot.x() - hip.x(), foot.y() - hip.y()))
+            wrist = 2.9 - (BOW_WRIST_IN * flat if pose.act == "bow" and not hind else 0.0)
             shape = self._limb(p, hip, foot,
                                bend=(-1.2 if hind else 1.2) * bend - (0.9 if hind else 0.0),
                                w0=3.3 if slim else ((5.2 if near else 4.4) if hind else 3.8),
-                               w1=2.9, near=near,
+                               w1=wrist, near=near,
                                hock=hind and not haunch and not self.flopped(pose),
                                fade=not (tuck and near))
             if paw:
@@ -1596,7 +1637,7 @@ class LunaSkin(Skin):
                     # the far paws sit back in the shade, apart from the near ones
                     p.setPen(Qt.NoPen)
                     p.setBrush(QColor(128, 116, 126, 95))
-                    p.drawEllipse(at, 3.6, 2.4)
+                    p.drawEllipse(at, 3.7, 2.5)
             return shape
 
 
@@ -1628,9 +1669,17 @@ class LunaSkin(Skin):
             fill.setColorAt(1.0, QColor(245, 238, 229, 255))
             brush = QBrush(fill)
             brush.setTransform(QTransform().scale(1.0, bry / brx) * body_xf)
+            p.save()
+            if front and pose.act == "bow":
+                # (low in the stretch, its underside showed as a sliver
+                # below her belly)
+                p.setClipPath(body_path.united(limb))
             p.setPen(Qt.NoPen)
             p.setBrush(brush)
             p.drawPath(top)
+            p.restore()
+            if front and pose.act == "bow":
+                return
             outside = QPainterPath()
             outside.addRect(QRectF(-60, -60, 120, 120))
             p.save()
@@ -1684,9 +1733,12 @@ class LunaSkin(Skin):
         j = rig.get("jitter", 0.0) * math.sin(2 * math.pi * 3.0 * pose.now)
         # the white chest ruff, fluffing out at the front in soft pointed
         # locks that bounce a little with each step
+        # (stretched out, it ends higher: her forearm runs right under her
+        # chest, and the ruff's tips hung over it in a hard square notch)
+        up = BOW_RUFF_UP * rig.get("bow_k", 0.0)
         edge = QPainterPath(QPointF(brx - 7.0, -bry + 2.5))
-        edge.cubicTo(QPointF(brx + 1.6 + j, -bry + 3.5), QPointF(brx + 2.2 + j, bry * 0.45),
-                     QPointF(brx - 4.0, bry * 0.85))
+        edge.cubicTo(QPointF(brx + 1.6 + j, -bry + 3.5), QPointF(brx + 2.2 + j, bry * (0.45 - up)),
+                     QPointF(brx - 4.0, bry * (0.85 - up)))
         bounce = 0.3 * math.sin(4 * math.pi * ((pose.walk / (2 * math.pi)) % 1.0)) \
             if self.walking(pose) else 0.0
         bib = QPainterPath(edge.pointAtPercent(0.0))
@@ -2120,7 +2172,20 @@ class LunaSkin(Skin):
         for t in (0.3, 0.7, 1.0):
             grad.setColorAt(t, colour(t))
         root = colour(0.0)
-        root.setAlpha(0)                  # its root melts into her, no cut end
+        into = getattr(self, "_tail_into", None)
+        if into is None:
+            root.setAlpha(0)              # lying over her, its root melts into her fur
+        else:
+            # behind her, it stays solid and runs on in under her: fading, it
+            # let the background through, and she seemed to have lost it
+            dx, dy = into.x() - nodes[0].x(), into.y() - nodes[0].y()
+            ln = math.hypot(dx, dy) or 1.0
+            inner = QPointF(nodes[0].x() + dx / ln * TAIL_ROOT_IN, nodes[0].y() + dy / ln * TAIL_ROOT_IN)
+            wide = 2.0 * radius(0.0)
+            p.setBrush(Qt.NoBrush)
+            for pen in (QPen(self.LINE, wide + 0.8, Qt.SolidLine, Qt.RoundCap), QPen(root, wide, Qt.SolidLine, Qt.RoundCap)):
+                p.setPen(pen)
+                p.drawLine(nodes[0], inner)
         grad.setColorAt(0.0, root)
         grad.setColorAt(0.12, colour(0.12))
         p.setPen(Qt.NoPen)
@@ -2131,7 +2196,8 @@ class LunaSkin(Skin):
         q = pts[min(n - 1, max(1, n // 3))]
         ink = QLinearGradient(nodes[0], q)
         clear = QColor(self.LINE)
-        clear.setAlpha(0)
+        if into is None:
+            clear.setAlpha(0)
         ink.setColorAt(0.0, clear)
         ink.setColorAt(1.0, self.LINE)
         p.setPen(QPen(QBrush(ink), 0.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
