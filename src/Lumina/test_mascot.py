@@ -536,6 +536,47 @@ def test_menu_is_opaque_and_popups_never_block_a_perch():
 
 
 @requires_qt
+def test_a_control_deleted_mid_scan_is_passed_over():
+    # Python can clean up an old control between any two steps of the scan.
+    from PyQt5 import sip
+    from PyQt5.QtWidgets import QPushButton, QWidget
+    from Lumina.mascot import _occupied
+    _app()
+    content = QWidget()
+    content.resize(200, 200)
+
+    class Sweeper(QPushButton):
+        def isVisibleTo(self, other):
+            if not sip.isdeleted(doomed):
+                sip.delete(doomed)
+            return super().isVisibleTo(other)
+
+    first = Sweeper("a", content)
+    doomed = QPushButton("b", content)
+    last = QPushButton("c", content)
+    for i, b in enumerate((first, doomed, last)):
+        b.setGeometry(0, 40 * i, 60, 30)
+    rects = _occupied(content, set())
+    assert [r.top() for r in rects] == [0, 80]
+
+
+@requires_qt
+def test_a_panel_deleted_mid_scan_ends_the_search_quietly(monkeypatch):
+    from PyQt5 import sip
+    from Lumina import mascot
+    d = _docker()
+    g = _lumen(d, Clock())
+    assert not g.canvas_mode
+
+    def gone(*_args):
+        sip.delete(g)
+        raise RuntimeError("wrapped C/C++ object of type ColorSlider has been deleted")
+    monkeypatch.setattr(mascot, "find_perches", gone)
+    g.reperch()                            # no exception
+    assert sip.isdeleted(g)
+
+
+@requires_qt
 def test_settings_sound_checkbox_drives_it():
     d = _docker()
     m = d._mascot

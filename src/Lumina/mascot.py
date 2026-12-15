@@ -264,21 +264,28 @@ def _occupied(content: QWidget, skip) -> List[QRect]:
     Leaf widgets only (a container's empty area is free), plus buttons and
     labels whatever their children. Empty labels are free (the readout under
     the sphere is empty until you hover the sphere).
+
+    A control can be deleted while this looks (Python may clean up at any
+    step): it takes no room any more, so it is passed over.
     """
     rects = []
     for w in content.findChildren(QWidget):
-        # Pop-ups (its own menu) are children too, but separate windows.
-        if w in skip or w.isWindow() or not w.isVisibleTo(content):
-            continue
-        if isinstance(w, QLabel):
-            if not w.text().strip():
+        try:
+            # Pop-ups (its own menu) are children too, but separate windows.
+            if w in skip or w.isWindow() or not w.isVisibleTo(content):
                 continue
-        elif not isinstance(w, QAbstractButton):
-            kids = [c for c in w.children()
-                    if isinstance(c, QWidget) and c.isVisibleTo(content)]
-            if kids:
-                continue
-        rects.append(_rect_in(w, content))
+            if isinstance(w, QLabel):
+                if not w.text().strip():
+                    continue
+            elif not isinstance(w, QAbstractButton):
+                kids = [c for c in w.children()
+                        if isinstance(c, QWidget) and c.isVisibleTo(content)]
+                if kids:
+                    continue
+            rects.append(_rect_in(w, content))
+        except RuntimeError:
+            if not _alive(content):
+                raise                   # the whole panel went: the caller decides
     return rects
 
 
@@ -1797,7 +1804,12 @@ class Lumen(QWidget):
                     self._place()
             self._show_all()
             return
-        spots = find_perches(self._docker, self._content, self.size())
+        try:
+            spots = find_perches(self._docker, self._content, self.size())
+        except RuntimeError:
+            if _alive(self) and _alive(self._content):
+                raise
+            return                      # the panel was deleted while it looked
         vis = self._visible_rect_content()
         on_screen = [p for p in spots if vis.contains(p.centre)]
         choices = on_screen or spots
