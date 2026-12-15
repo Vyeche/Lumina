@@ -536,6 +536,47 @@ def test_menu_is_opaque_and_popups_never_block_a_perch():
 
 
 @requires_qt
+def test_a_control_deleted_mid_scan_is_passed_over():
+    # Python can clean up an old control between any two steps of the scan.
+    from PyQt5 import sip
+    from PyQt5.QtWidgets import QPushButton, QWidget
+    from Lumina.mascot import _occupied
+    _app()
+    content = QWidget()
+    content.resize(200, 200)
+
+    class Sweeper(QPushButton):
+        def isVisibleTo(self, other):
+            if not sip.isdeleted(doomed):
+                sip.delete(doomed)
+            return super().isVisibleTo(other)
+
+    first = Sweeper("a", content)
+    doomed = QPushButton("b", content)
+    last = QPushButton("c", content)
+    for i, b in enumerate((first, doomed, last)):
+        b.setGeometry(0, 40 * i, 60, 30)
+    rects = _occupied(content, set())
+    assert [r.top() for r in rects] == [0, 80]
+
+
+@requires_qt
+def test_a_panel_deleted_mid_scan_ends_the_search_quietly(monkeypatch):
+    from PyQt5 import sip
+    from Lumina import mascot
+    d = _docker()
+    g = _lumen(d, Clock())
+    assert not g.canvas_mode
+
+    def gone(*_args):
+        sip.delete(g)
+        raise RuntimeError("wrapped C/C++ object of type ColorSlider has been deleted")
+    monkeypatch.setattr(mascot, "find_perches", gone)
+    g.reperch()                            # no exception
+    assert sip.isdeleted(g)
+
+
+@requires_qt
 def test_settings_sound_checkbox_drives_it():
     d = _docker()
     m = d._mascot
@@ -2754,7 +2795,122 @@ def test_lunas_stretch_shows_both_front_paws():
         rig = sk._side_rig(Pose(act="bow", act_p=i / 40))
         near = [f for h, f, n, _b in rig["legs"] if n and h[0] >= 0][0]
         far = [f for h, f, n, _b in rig["legs"] if not n and h[0] >= 0][0]
-        assert near[0] - far[0] > 2.0, (i / 40, near, far)
+        # (either one ahead: the far paw now reaches past the near one, since
+        # right under the near forearm only a sliver of it showed)
+        assert abs(near[0] - far[0]) > 2.0, (i / 40, near, far)
+
+
+@requires_qt
+def test_luna_never_rocks_to_and_fro_in_her_stretch_or_crouch():
+    # Vye: "a strange humping sprite animation is no go". The stretch ended in
+    # a body shake and the crouch wiggled her rear: each part now goes out
+    # and comes back at most once
+    from Lumina.mascot_skins import LunaSkin, Pose
+    sk = LunaSkin()
+    for act, secs in (("bow", 2.6), ("crouch", 0.42), ("crouch", 1.8)):
+        n = int(secs * 60)
+        rigs = [sk._side_rig(Pose(act=act, act_p=i / n, now=i / 60.0)) for i in range(n)]
+        tracks = {"body x": [r["body"][0] for r in rigs], "body y": [r["body"][1] for r in rigs],
+                  "body turn": [r["body"][4] for r in rigs], "tail": [r["tail_y"] for r in rigs]}
+        for j in range(4):
+            tracks["hip %d" % j] = [r["legs"][j][0][0] for r in rigs]
+            tracks["foot %d" % j] = [r["legs"][j][1][0] for r in rigs]
+        for name, v in tracks.items():
+            steps = [b - a for a, b in zip(v, v[1:]) if abs(b - a) > 1e-3]
+            turns = sum(1 for a, b in zip(steps, steps[1:]) if a * b < 0)
+            assert turns <= 1, (act, secs, name, turns)
+
+
+@requires_qt
+def test_no_line_runs_over_lunas_hind_paw():
+    # Vye: "one strange line": the fold of her haunch ran on down across the
+    # paw below it, plain to see while she washed with the front leg lifted
+    from PyQt5.QtGui import QImage, QPainter, QColor
+    from PyQt5.QtCore import QPointF, Qt
+    from Lumina.mascot_skins import LunaSkin, Pose
+    for kw in (dict(act="groom", act_p=0.3), dict(act="groom", act_p=0.65)):
+        sk, seen = LunaSkin(), []
+        paint = sk._mitten
+
+        def spy(p, outline, at, *a, **k):
+            if abs(at.x() - 10.0) < 1e-6 and abs(at.y() - 20.2) < 1e-6:
+                seen.extend(p.transform().map(QPointF(8.2 + 0.2 * i, 19.1)) for i in range(-2, 3))
+            return paint(p, outline, at, *a, **k)
+        sk._mitten = spy
+        img = QImage(600, 520, QImage.Format_ARGB32)
+        img.fill(Qt.transparent)
+        q = QPainter(img)
+        q.translate(300, 260)
+        q.scale(10, 10)
+        sk.draw(q, Pose(now=0.4, light=QColor(255, 220, 160), **kw))
+        q.end()
+        grey = [QColor(img.pixel(int(at.x()), int(at.y()))).lightness() for at in seen]
+        assert len(grey) == 5 and max(grey) - min(grey) < 12, (kw, grey)
+
+
+@requires_qt
+def test_lunas_tail_is_solid_where_it_meets_her():
+    # its root faded out beside her body: on a dark background a dark gap
+    # showed there, and the tail looked come off
+    from PyQt5.QtGui import QImage, QPainter, QColor
+    from PyQt5.QtCore import QPointF, Qt
+    from Lumina.mascot_skins import LunaSkin, Pose
+    for kw in (dict(act="bow", act_p=0.4), dict(act="groom", act_p=0.3), dict(walk=1.0)):
+        sk, seen = LunaSkin(), []
+        paint = sk._paint_tail
+
+        def spy(p, pose, angles, lags):
+            # from her body out along the first stretch of it
+            seen.extend(p.transform().map(QPointF(8.5 + d * math.cos(angles[0]), 14.5 + d * math.sin(angles[0])))
+                        for d in (0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0))
+            paint(p, pose, angles, lags)
+        sk._paint_tail = spy
+        img = QImage(600, 520, QImage.Format_ARGB32)
+        img.fill(Qt.transparent)
+        q = QPainter(img)
+        q.translate(300, 260)
+        q.scale(10, 10)
+        sk.draw(q, Pose(now=0.4, light=QColor(255, 220, 160), **kw))
+        q.end()
+        solid = [QColor.fromRgba(img.pixel(int(at.x()), int(at.y()))).alpha() for at in seen]
+        assert len(solid) == 7 and min(solid) > 240, (kw, solid)
+
+
+@requires_qt
+def test_lunas_rump_is_round_in_her_stretch():
+    # Vye: her back leg stood straight up and down at the back of her rump,
+    # so its edge cut the rump off flat, like a wall
+    from PyQt5.QtGui import QImage, QPainter, QColor
+    from PyQt5.QtCore import Qt
+    from Lumina.mascot_skins import LunaSkin, Pose
+    sk, S = LunaSkin(), 10
+    for t in (0.3, 0.42, 0.5):
+        img = QImage(60 * S, 52 * S, QImage.Format_ARGB32)
+        img.fill(Qt.transparent)
+        q = QPainter(img)
+        q.setRenderHint(QPainter.Antialiasing)
+        q.translate(30 * S, 26 * S)
+        q.scale(S, S)
+        sk.draw(q, Pose(act="bow", act_p=t, now=t, light=QColor(255, 220, 160)))
+        q.end()
+        lefts = {}
+        for y in range(img.height()):
+            for x in range(img.width()):
+                if QColor.fromRgba(img.pixel(x, y)).alpha() > 200:
+                    lefts[y] = x
+                    break
+        bottom = max(lefts)
+        # her back, from her rump down to her paw (below the tail)
+        ys = [y for y in range(bottom - 18 * S, bottom - 2 * S) if y in lefts]
+        straight = 0
+        for i, y0 in enumerate(ys):
+            n = 0
+            for y in ys[i:]:
+                if abs(lefts[y] - lefts[y0]) > 2:
+                    break
+                n += 1
+            straight = max(straight, n)
+        assert straight < 5 * S, (t, straight / S)
 
 
 @requires_qt
