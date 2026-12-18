@@ -244,7 +244,7 @@ A few things that will make a patch easy to merge:
 3. **Run the tests** before opening a pull request:
 
    ```bash
-   python3 src/Lumina/test_shading_standalone.py   # from the repo root
+   python3 -m pytest src/Lumina/ -q
    ```
 
 4. **Match the surrounding style** — 4-space indent, docstrings on anything
@@ -275,13 +275,20 @@ actually change the software.
 
 ## Running the tests
 
+Run the whole suite from the repository root with pytest:
+
 ```bash
-python3 src/Lumina/test_shading_standalone.py   # from the repo root
-python3 src/Lumina/test_shading.py              # needs PyQt5
+python3 -m pytest src/Lumina/ -q
 ```
 
-`test_shading_standalone.py` hardcodes repo-relative paths, so it must be run
-from the repository root — from inside `src/Lumina/` it fails with a
+Qt tests go offscreen by default and `LUMINA_TEST_DISPLAY=1` shows them on
+screen; they skip themselves when PyQt5 is not installed.
+[documentation/TestingGuide.md](documentation/TestingGuide.md) describes what
+each suite covers.
+
+`test_shading_standalone.py` stays as the engine-only smoke test for a quick
+check without pytest. It hardcodes repo-relative paths, so it must be run from
+the repository root — from inside `src/Lumina/` it fails with a
 `FileNotFoundError` on a doubled path.
 
 ## Documentation
