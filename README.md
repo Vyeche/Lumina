@@ -315,6 +315,7 @@ art or bug reports.
   <tbody>
     <tr>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/hyscodebase"><img src="https://avatars.githubusercontent.com/u/193484132?v=4?s=64" width="64px;" alt="hyscodebase"/><br /><sub><b>hyscodebase</b></sub></a><br /><a href="https://github.com/Vyeche/Lumina/commits?author=hyscodebase" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/rima-sayan"><img src="https://avatars.githubusercontent.com/u/338677264?v=4?s=64" width="64px;" alt="Rima Sayan"/><br /><sub><b>Rima Sayan</b></sub></a><br /><a href="https://github.com/Vyeche/Lumina/commits?author=rima-sayan" title="Documentation">📖</a></td>
     </tr>
   </tbody>
 </table>
