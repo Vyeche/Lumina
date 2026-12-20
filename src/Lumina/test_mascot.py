@@ -1247,6 +1247,23 @@ def test_right_click_menu_has_the_shortcuts_and_they_work():
 
 
 @requires_qt
+def test_right_click_menu_offers_the_sponsor_page(monkeypatch):
+    import Lumina.sphere_docker as _SD
+    d = _docker()
+    acts = [a for a in d._build_context_menu().actions() if not a.isSeparator()]
+    support = acts[-1]                      # last, out of the way
+    assert support.text() == "Support Lumina \u2665" and support.isEnabled()
+    opened = []
+    monkeypatch.setattr(_SD.QDesktopServices, "openUrl",
+                        staticmethod(lambda url: opened.append(url.toString()) or True))
+    support.trigger()
+    assert opened == ["https://github.com/sponsors/Vyeche"]
+    monkeypatch.setattr(_SD.QDesktopServices, "openUrl", staticmethod(lambda url: False))
+    support.trigger()
+    assert "github.com/sponsors/Vyeche" in d._readout.text()
+
+
+@requires_qt
 def test_right_click_on_lumen_opens_only_its_own_menu():
     from PyQt5.QtCore import QPoint
     from PyQt5.QtGui import QContextMenuEvent
