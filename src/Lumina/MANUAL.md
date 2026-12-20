@@ -314,7 +314,8 @@ as the brush colour**, **Copy** / **Paste** a hex colour, **Undo** / **Redo**,
 **Edit** a target, the **Lamp** and **Preset** menus, quick switches
 (**Compact panel**, **Show hex values**, **Sound effects**, **Show helper**),
 your helper's tip and joke, **Settings...** and **Reset all** (it asks
-first).
+first). **Support Lumina ♥** at the bottom opens Lumina's GitHub Sponsors page
+in your browser, if you'd like to help keep it going.
 
 ## Settings (gear)
 

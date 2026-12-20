@@ -31,10 +31,10 @@ import weakref
 from typing import Callable, Optional
 
 from PyQt5.QtCore import (Qt, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSettings,
-                         QTimer)
+                         QTimer, QUrl)
 from PyQt5.QtGui import (QColor, QCursor, QPainter, QLinearGradient, QPixmap, QImage, QIcon,
                          QFont, QFontMetricsF, QPen, QPainterPath, QPolygonF,
-                         QPalette)
+                         QPalette, QDesktopServices)
 from PyQt5.QtWidgets import (
     QAbstractButton, QApplication, QDockWidget, QWidget, QVBoxLayout, QGridLayout,
     QHBoxLayout, QLabel, QLineEdit, QPushButton, QFrame, QSizePolicy, QLayout, QScrollArea,
@@ -127,7 +127,7 @@ SAVE_DEBOUNCE_MS = 2000
 # Plugin version, logged at startup with the loaded module path so stale or
 # half-reinstalled copies are visible in bug reports. Keep in sync with
 # src/Lumina.desktop (X-KDE-PluginInfo-Version); bump both per release.
-PLUGIN_VERSION = "2.10.2"
+PLUGIN_VERSION = "2.11.0"
 # Settings schema version. v1 stored Tone as brightness (bug); v2 stores Tone
 # as saturation. v3 persists spec_max. v4 migrates Diffuse/highlight-size
 # slider levels to the perceptual curves (old linear positions reinterpreted
@@ -2874,7 +2874,16 @@ class SphereDocker(DockWidget):
         reset = menu.addMenu("Reset all")
         reset.setStyleSheet(MENU_QSS)
         add("Yes, reset colours and lighting", self._on_settings_reset, parent=reset)
+        menu.addSeparator()
+        add("Support Lumina \u2665", self._open_sponsor_page)
         return menu
+
+    SPONSOR_URL = "https://github.com/sponsors/Vyeche"
+
+    def _open_sponsor_page(self) -> None:
+        """Opens Lumina's GitHub Sponsors page in the web browser."""
+        if not QDesktopServices.openUrl(QUrl(self.SPONSOR_URL)):
+            self._show_cue("Couldn't open a browser: " + self.SPONSOR_URL)
 
     def _copy_hex(self, color: QColor) -> None:
         clip = QApplication.clipboard()
