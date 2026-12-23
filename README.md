@@ -273,6 +273,10 @@ If you would rather not sponsor, a star, an issue with a real bug report, or
 telling a colleague about it helps just as much. Those are the things that
 actually change the software.
 
+## Follow along
+
+[Blog](https://vyechi.com) · [YouTube](https://www.youtube.com/@vyechi) · [X](https://x.com/ArtistVye) · [Mastodon](https://mastodon.social/@vyechi) · [Instagram](https://www.instagram.com/vyevibes) · [TikTok](https://www.tiktok.com/@vyechie)
+
 ## Running the tests
 
 Run the whole suite from the repository root with pytest:
