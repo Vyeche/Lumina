@@ -1,13 +1,14 @@
 # Lumina
 
+[![release](https://img.shields.io/github/v/release/Vyeche/Lumina?include_prereleases&sort=semver)](https://github.com/Vyeche/Lumina/releases)
 [![License](https://img.shields.io/github/license/Vyeche/Lumina)](LICENSE)
 [![checks](https://github.com/Vyeche/Lumina/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/Vyeche/Lumina/actions/workflows/checks.yml)
 [![CodeQL](https://github.com/Vyeche/Lumina/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/Vyeche/Lumina/actions/workflows/github-code-scanning/codeql)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Vyeche/Lumina/badge)](https://scorecard.dev/viewer/?uri=github.com/Vyeche/Lumina)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](CONTRIBUTING.md)
+[![Sponsor](https://img.shields.io/github/sponsors/Vyeche?label=Sponsor&logo=GitHub)](https://github.com/sponsors/Vyeche)
 [![dependencies: Renovate](https://img.shields.io/badge/dependencies-Renovate-1f6feb)](renovate.json)
 [![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/Vyeche/Lumina?utm_source=oss&utm_medium=github&utm_campaign=Vyeche%2FLumina&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)](https://coderabbit.ai)
-[![release](https://img.shields.io/github/v/release/Vyeche/Lumina?include_prereleases&sort=semver)](https://github.com/Vyeche/Lumina/releases)
-[![Sponsor](https://img.shields.io/github/sponsors/Vyeche?label=Sponsor&logo=GitHub)](https://github.com/sponsors/Vyeche)
 
 An interactive lighting study tool for Krita. A sphere is shaded from three
 colours you control — **shadow**, **base** and **light** — so you can read how a
