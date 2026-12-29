@@ -664,7 +664,7 @@ class _HitPad(QWidget):
     def hideEvent(self, event):
         # Hidden (or moved to another parent) mid-drag, it has lost the
         # mouse: the release will never come, so let go here.
-        if self._owner._drag_from is not None:
+        if self._owner is not None and self._owner._drag_from is not None:
             QTimer.singleShot(0, self._owner._grab_lost)
         super().hideEvent(event)
 
@@ -1248,6 +1248,9 @@ class Lumen(QWidget):
         """The docker is going away: take the sprite with it (in canvas
         mode it lives in the main window, which outlives the docker)."""
         self._stop_holding()
+        # Closed while it is being dragged: hiding the hit pad below would
+        # ask for it to be set down, in a panel that is gone by then.
+        self._drag_from = None
         for t in (self._frame, self._fidget, self._doze, self._bubble_timer,
                   self._retry, self._relayout, self._idle_timer, self._unfade_timer,
                   self._welcome, self._wander, self._antic_timer, self._chat,
@@ -1273,6 +1276,10 @@ class Lumen(QWidget):
             if _alive(w):
                 w.hide()
                 w.deleteLater()
+        # Let go of the panel. PyQt5 5.15.13 doesn't free a removed helper
+        # that is still linked with it, and the whole panel stayed in memory.
+        self.hit._owner = None
+        self._docker = self._content = self._host = None
 
     def _canvas_rect(self) -> QRect:
         central = self._host.centralWidget()

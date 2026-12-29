@@ -1428,26 +1428,24 @@ def test_lemon_pops_on_click_holds_a_little_larger_and_settles_on_release():
     """A press swells the lemon, it stays a little larger while held, and it
     settles back to its size on release."""
     _app_or_skip()
-    import time
     from PyQt5.QtCore import QAbstractAnimation
-    from PyQt5.QtWidgets import QApplication
     from Lumina.color_controls import ColorSampler
 
     def run(lemon):
-        # Generous: on a slow runner the first processEvents also works
-        # through timers left by earlier tests.
-        peak, end = lemon._pop, time.time() + 10.0
-        while time.time() < end:
-            QApplication.processEvents()
+        # Step the animation by hand: a slow runner can miss the peak when it
+        # watches in real time. The last step ends it as it would by itself.
+        anim, peak = lemon._pop_anim, lemon._pop
+        assert anim.state() == QAbstractAnimation.Running   # it did start
+        anim.pause()
+        for ms in range(0, anim.duration() + 1, 5):
+            anim.setCurrentTime(ms)
             peak = max(peak, lemon._pop)
-            if lemon._pop_anim.state() == QAbstractAnimation.Stopped:
-                break
-            time.sleep(0.005)
+        anim.setCurrentTime(anim.duration())
+        assert anim.state() == QAbstractAnimation.Stopped
         return peak
 
     lemon = ColorSampler()
     assert lemon._pop == 1.0
-    QApplication.processEvents()                    # drain earlier tests' events
     lemon.set_active(True)                          # press
     assert run(lemon) > 1.15
     assert lemon._pop == lemon.HOLD_SCALE           # held: a little larger

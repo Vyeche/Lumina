@@ -1435,6 +1435,62 @@ def test_a_drag_whose_mouse_is_lost_is_set_down_not_carried_for_ever():
 
 
 @requires_qt
+def test_closing_the_panel_while_dragging_the_helper_is_clean(monkeypatch):
+    # The hidden hit pad asked for the helper to be set down in a panel that
+    # was already gone, and Krita showed an error.
+    from PyQt5.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
+    from PyQt5.QtGui import QMouseEvent
+    app = _app()
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    _settle(g, clock, 2.0)
+    lost = []
+    real = type(g)._grab_lost
+    monkeypatch.setattr(type(g), "_grab_lost",
+                        lambda self: (lost.append(self._drag_from), real(self)))
+
+    def ev(kind, at):
+        return QMouseEvent(kind, QPointF(at), Qt.LeftButton, Qt.LeftButton,
+                           Qt.NoModifier)
+    c = g.hit.rect().center()
+    g._press(ev(QEvent.MouseButtonPress, c))
+    g._drag(ev(QEvent.MouseMove, c + QPoint(-40, -20)))
+    assert g._dragged and g._drag_from is not None
+    d.close()
+    # The queued call, if there is one, runs before this one
+    done = []
+    QTimer.singleShot(0, lambda: done.append(1))
+    while not done:
+        app.processEvents()
+    assert lost == [] and g._drag_from is None
+
+
+@requires_qt
+def test_a_removed_helper_lets_go_of_the_panel(request):
+    # PyQt5 5.15.13 kept every closed panel in memory through its helper.
+    import gc
+    import logging
+    import weakref
+    # pytest keeps logged errors, and their frames would hold the panel
+    logging.disable(logging.CRITICAL)
+    request.addfinalizer(lambda: logging.disable(logging.NOTSET))
+    app = _app()
+    d = _docker()
+    g = d._mascot
+    g.dispose()
+    assert g._docker is None and g._content is None and g._host is None
+    assert g.hit._owner is None
+    g.dispose()                                   # twice is harmless
+    panel = weakref.ref(d)
+    del d, g
+    for _ in range(5):
+        app.processEvents()
+    gc.collect()
+    assert panel() is None
+
+
+@requires_qt
 def test_carried_out_of_the_panel_and_back_in_it_stays_in_the_panel():
     from PyQt5.QtCore import QEvent, QPoint, QPointF, Qt
     from PyQt5.QtGui import QMouseEvent
