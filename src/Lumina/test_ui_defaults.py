@@ -1428,26 +1428,23 @@ def test_lemon_pops_on_click_holds_a_little_larger_and_settles_on_release():
     """A press swells the lemon, it stays a little larger while held, and it
     settles back to its size on release."""
     _app_or_skip()
-    import time
     from PyQt5.QtCore import QAbstractAnimation
-    from PyQt5.QtWidgets import QApplication
     from Lumina.color_controls import ColorSampler
 
     def run(lemon):
-        # Generous: on a slow runner the first processEvents also works
-        # through timers left by earlier tests.
-        peak, end = lemon._pop, time.time() + 10.0
-        while time.time() < end:
-            QApplication.processEvents()
+        # Step the animation by hand: a slow runner can miss the peak when it
+        # watches in real time. The last step ends it as it would by itself.
+        anim, peak = lemon._pop_anim, lemon._pop
+        anim.pause()
+        for ms in range(0, anim.duration() + 1, 5):
+            anim.setCurrentTime(ms)
             peak = max(peak, lemon._pop)
-            if lemon._pop_anim.state() == QAbstractAnimation.Stopped:
-                break
-            time.sleep(0.005)
+        anim.setCurrentTime(anim.duration())
+        assert anim.state() == QAbstractAnimation.Stopped
         return peak
 
     lemon = ColorSampler()
     assert lemon._pop == 1.0
-    QApplication.processEvents()                    # drain earlier tests' events
     lemon.set_active(True)                          # press
     assert run(lemon) > 1.15
     assert lemon._pop == lemon.HOLD_SCALE           # held: a little larger
@@ -2601,3 +2598,56 @@ def test_a_flash_timer_never_fires_on_a_deleted_widget():
         app.processEvents()
         time.sleep(0.01)
     # The conftest hook fails this test if the restore raised.
+
+
+@requires_qt
+def test_colour_signals_follow_the_active_view():
+    """Krita 6 gives View colour-change signals. Switching documents must move
+    Lumina's listener to the new view, and closing it must take it off."""
+    _app_or_skip()
+    from PyQt5.QtCore import QObject, pyqtSignal
+    from Lumina.sphere_docker import SphereDocker
+
+    class FakeView(QObject):
+        foregroundColorChanged = pyqtSignal()
+        backgroundColorChanged = pyqtSignal()
+
+    d = SphereDocker()
+    heard = []
+    d._on_krita_color_changed = lambda *a: heard.append(1)
+    a, b = FakeView(), FakeView()
+    active = [a]
+    d._active_view = lambda: active[0]
+    d._watch_krita_colors()
+    a.foregroundColorChanged.emit()
+    assert heard == [1]
+    d._watch_krita_colors()                 # same view again: no second connection
+    a.foregroundColorChanged.emit()
+    assert heard == [1, 1]
+    active[0] = b                           # another document's view
+    d._watch_krita_colors()
+    a.foregroundColorChanged.emit()         # the old view is no longer heard
+    assert heard == [1, 1]
+    b.foregroundColorChanged.emit()
+    b.backgroundColorChanged.emit()
+    assert heard == [1, 1, 1, 1]
+    d._unwatch_krita_colors()               # (what closing the docker does)
+    b.foregroundColorChanged.emit()
+    assert heard == [1, 1, 1, 1]
+    assert d._watched_view is None and not d._watchers_armed
+
+
+@requires_qt
+def test_poll_only_krita_does_not_rearm_on_every_switch():
+    """Krita 5's View has no colour signals: nothing to move between views."""
+    _app_or_skip()
+    from PyQt5.QtCore import QObject
+    from Lumina.sphere_docker import SphereDocker
+    d = SphereDocker()
+    views = [QObject(), QObject()]
+    d._active_view = lambda: views[0]
+    d._watch_krita_colors()
+    assert d._watchers_armed and d._krita_connections == []
+    views[0] = views[1]
+    d._watch_krita_colors()
+    assert d._watchers_armed and d._krita_connections == []

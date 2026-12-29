@@ -1542,6 +1542,7 @@ class SphereDocker(DockWidget):
         LOG.info("_connect_rows done")
         self._krita_connections = []
         self._watchers_armed = False   # guards duplicate signal connections
+        self._watched_view = None      # the View those connections are on
         self._watch_krita_colors()
         LOG.info("external color sync armed (%d watcher(s))" % len(self._krita_connections))
         self._start_sampler_watch()
@@ -4748,6 +4749,8 @@ class SphereDocker(DockWidget):
         if not self._has_canvas:
             return              # the canvas went away again in the meantime
         try:
+            # The colour signals follow the newly active view.
+            self._watch_krita_colors()
             cur = self._current_krita_rgb()
             if cur is not None and self._known_krita_color(cur):
                 self._sampler_baseline = cur        # nothing was picked
@@ -5295,10 +5298,17 @@ class SphereDocker(DockWidget):
             view = self._active_view()
             if view is None:
                 return  # no active window yet; nothing safe to attach
-            # This runs from __init__, showEvent and _on_refresh, so guard
-            # against attaching the same signal twice.
+            # This runs from __init__, showEvent, _on_refresh and after every
+            # canvas change, so guard against attaching the same signal twice.
+            # The signals belong to one View: when another document's view
+            # becomes the active one, move them over to it, or picks there
+            # would go unheard (Krita 6, where View has these signals).
             if getattr(self, "_watchers_armed", False):
-                return
+                if not self._krita_connections:
+                    return          # poll-only (Krita 5): nothing to move
+                if self._same_view(view, getattr(self, "_watched_view", None)):
+                    return
+                self._unwatch_krita_colors()
             for name in ("foreground", "background"):
                 sig_name = f"{name}ColorChanged"
                 signal = getattr(view, sig_name, None)
@@ -5316,9 +5326,38 @@ class SphereDocker(DockWidget):
                     # native C++ provider signal is unreachable from Python.
                     LOG.info("view.%s unavailable (%r) - poll-only",
                              sig_name, signal)
+            self._watched_view = view
             self._watchers_armed = True
         except Exception as exc:  # pragma: no cover - Krita-only path
             LOG.exception("_watch_krita_colors failed")
+
+    @staticmethod
+    def _same_view(a, b) -> bool:
+        """Whether two View wrappers are the same view (Krita can hand out a
+        new Python wrapper for the same view each time)."""
+        if a is b:
+            return True
+        if a is None or b is None:
+            return False
+        try:
+            return bool(a == b)
+        except Exception:  # pragma: no cover - defensive
+            return False
+
+    def _unwatch_krita_colors(self) -> None:
+        """Detach the colour-change signals from the view they were put on."""
+        view = getattr(self, "_watched_view", None)
+        if view is not None and not _is_dead(view):
+            for sig_name, _conn in getattr(self, "_krita_connections", []):
+                signal = getattr(view, sig_name, None)
+                if signal is not None:
+                    try:
+                        signal.disconnect(self._on_krita_color_changed)
+                    except (TypeError, RuntimeError):
+                        pass  # already gone
+        self._krita_connections = []
+        self._watched_view = None
+        self._watchers_armed = False
     def showEvent(self, event):
         """Re-arm external color sync when the docker becomes visible.
 
@@ -5408,16 +5447,7 @@ class SphereDocker(DockWidget):
             except Exception:  # pragma: no cover
                 pass
         try:
-            view = self._active_view()
-            for sig_name, _conn in getattr(self, "_krita_connections", []):
-                signal = getattr(view, sig_name, None)
-                if signal is not None:
-                    try:
-                        signal.disconnect(self._on_krita_color_changed)
-                    except (TypeError, RuntimeError):
-                        pass  # already gone
-            self._krita_connections = []
-            self._watchers_armed = False
+            self._unwatch_krita_colors()
         except Exception:  # pragma: no cover
             pass
 
