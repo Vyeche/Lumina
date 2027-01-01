@@ -2841,7 +2841,8 @@ def test_undo_and_recent_picks_follow_the_layers_colour_space():
     d._convert_qcolor = lambda c, a, b: \
         QColor(c.blue(), c.green(), c.red()) if a != b else QColor(c)
     d._space_profile = "A"
-    d._recent.set_colors(["*#102030", "#405060"])
+    d._recent.set_colors(["*#102030"])
+    d._recent_pending = QColor("#405060")       # picked just before the switch
     d._distribute_from(QColor("#20c040"))
     d._update_preview()
     d._hist_commit()
@@ -2874,6 +2875,7 @@ def test_smoothing_comes_back_when_a_drag_overlaps_a_krita_colour_change():
         for step in (steps if order == "krita first" else steps[::-1]):
             step()
         d._on_slider_drag_end() if order == "slider first" else d._exit_external_preview()
+        assert d.processor.engine.smooth == 0, order      # one of them is still on
         d._exit_external_preview() if order == "slider first" else d._on_slider_drag_end()
         assert d.processor.engine.smooth == full, order
 
@@ -2964,3 +2966,51 @@ def test_neighbouring_colours_get_neighbouring_lights():
                 jump = max(abs(a - b) for a, b in zip(light, prev[1]))
                 assert jump <= 12 * max(1, step), (rgb, prev, light)
             prev = (rgb, light)
+
+
+@requires_qt
+def test_a_new_black_pick_forgets_the_old_slider_colour():
+    _app_or_skip()
+    from PyQt5.QtGui import QColor
+    from Lumina.sphere_docker import SphereDocker
+    d = SphereDocker()
+    d._distribute_from(QColor("#c83c3c"))
+    d.light_row.slider.setValue(0)
+    d._distribute_from(QColor("#3c3cc8"))
+    d._distribute_from(QColor("#000000"))
+    d._sync_sliders_from_state()
+    d.light_row.slider.setValue(50)
+    c = d._targets["base"]
+    assert max(c.getRgb()[:3]) - min(c.getRgb()[:3]) <= 2, c.name()
+
+
+def test_dark_slider_colours_keep_their_hue():
+    from Lumina.derivation import from_slider
+    r, g, b = from_slider(90, 1, 0.1)               # a near-black yellow, not red
+    assert g > 0 and r - g <= 4, (r, g, b)
+
+
+@requires_qt
+def test_the_lighting_behind_a_lit_preset_is_converted_too(tmp_path, monkeypatch):
+    _app_or_skip()
+    import json
+    from PyQt5.QtCore import QSettings
+    import Lumina.sphere_docker as SD
+    store = QSettings(str(tmp_path / "Lumina.ini"), QSettings.IniFormat)
+    monkeypatch.setattr(SD, "_settings", lambda: store)
+    d = _switch_docker()
+    d.contrast_row.slider.setValue(62)
+    d._on_preset_clicked("artistic", True)
+    d._save_settings()
+    before = json.loads(store.value("preset_before"))
+    assert before["contrast"] == 62
+    store.setValue("version", 6)                    # as 2.11.0 would have saved it
+    store.setValue("contrast", 128)
+    store.setValue("preset_before", json.dumps(dict(before, contrast=130)))
+    store.sync()
+    for _ in range(2):
+        d = _switch_docker()
+        assert d._active_preset == "artistic"
+        d._save_settings()
+    d._preset_off()
+    assert d.contrast_row.value() == 62

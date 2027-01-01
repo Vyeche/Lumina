@@ -197,16 +197,22 @@ def derive(rgb):
 # the RGB gamut holds at that lightness and hue (so 100% is "fully vivid"
 # whatever the hue -- raw chroma would top out at different values per hue).
 
-# On the way to pure blue one channel dips to -0.0007 before coming back. Held
-# to the exact edge, the search stopped there and blue lost a fifth of its
-# strength on the first slider step.
-SLIDER_SLACK = 1e-3
+def _slider_slack(L):
+    """How far outside the gamut a slider colour may be, per linear channel.
+
+    On the way to pure blue one channel dips to -0.0007 before coming back.
+    Held to the exact edge, the search stopped there and blue lost a fifth of
+    its strength on the first slider step. The dip shrinks with the light (L
+    cubed), and so must this: a fixed amount turned near-black yellow red.
+    """
+    return min(1e-3, 0.011 * max(0.0, L) ** 3) + 1e-6
 
 
 def _in_gamut(L, C, h):
     rad = math.radians(h)
     rgb = _oklab_to_linear(L, C * math.cos(rad), C * math.sin(rad))
-    return all(-SLIDER_SLACK <= v <= 1.0 + SLIDER_SLACK for v in rgb)
+    slack = _slider_slack(L)
+    return all(-slack <= v <= 1.0 + slack for v in rgb)
 
 
 def max_chroma(L, h):
@@ -258,4 +264,4 @@ def from_slider(h, rel, L):
     """(hue degrees, relative chroma 0..1, lightness 0..1) -> 8-bit (r, g, b)."""
     L = max(0.0, min(1.0, L))
     rel = max(0.0, min(1.0, rel))
-    return from_oklch(L, rel * max_chroma(L, h), h % 360.0, SLIDER_SLACK)
+    return from_oklch(L, rel * max_chroma(L, h), h % 360.0, _slider_slack(L))

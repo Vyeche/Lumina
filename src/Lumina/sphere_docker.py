@@ -1340,7 +1340,7 @@ class SphereDocker(DockWidget):
         # row scales *relatively* (new/old), so this is the anchor that makes
         # a 100->70 drag telescope to exactly x0.70.
         self._base_level_last = 100
-        self._lch_exact = {}        # target -> (rgb, the (h, c, L) that made it)
+        self._lch_exact = {}        # target -> (colour, the (h, c, L) that made it)
         # Hue/saturation of the last non-black base. Scaling to exactly zero
         # destroys hue information (black x factor = black), so raising the
         # slider again rebuilds from this memory instead of staying black.
@@ -1778,8 +1778,8 @@ class SphereDocker(DockWidget):
         maths reports for zero chroma.
         """
         color = self._targets[key]
-        rgb, exact = self._lch_exact.get(key, (None, None))
-        if rgb == color.rgb():
+        made, exact = self._lch_exact.get(key, (None, None))
+        if made is color:
             return exact
         h, c, L = _rgb_to_lch((color.red(), color.green(), color.blue()))
         memory = getattr(self, "_lch_hue_memory", None)
@@ -1808,10 +1808,10 @@ class SphereDocker(DockWidget):
         self._targets[self._active_target] = color
         self._lch_hue_memory[self._active_target] = nh
         # Keep what the sliders were set to, for as long as the target holds
-        # the colour it made. Read back from the 8-bit colour instead, black,
+        # this very colour (a new pick of the same black starts afresh). Read back from the 8-bit colour instead, black,
         # white and grey have no hue or saturation left: dragging Value to an
         # end and back turned the colour grey.
-        self._lch_exact[self._active_target] = (color.rgb(), (nh, nc, nl))
+        self._lch_exact[self._active_target] = (color, (nh, nc, nl))
 
     def _set_active_hsv(self, h=None, s=None, v=None) -> None:
         """Update the active target's HSV components, leaving the rest intact.
@@ -4039,7 +4039,8 @@ class SphereDocker(DockWidget):
         cancel an in-progress window drag.
         """
         self._slider_dragging = False
-        self.processor.set_smooth(getattr(self, "_smooth_saved", 2.0))
+        if not self._external_preview:          # else that restores it
+            self.processor.set_smooth(getattr(self, "_smooth_saved", 2.0))
         self._rebuild_sphere(reason="slider_release")
         timer = getattr(self, "_slider_sweat_timer", None)
         if timer is not None:
@@ -4654,6 +4655,9 @@ class SphereDocker(DockWidget):
             before = json.loads(str(s.value("preset_before", "null") or "null"))
             if isinstance(before, dict) and isinstance(before.get("highlight"), list):
                 before["highlight"] = tuple(before["highlight"])
+            if isinstance(before, dict) and "contrast" in before \
+                    and float(s.value("version", 1) or 1) < 7:
+                before["contrast"] = convert_old_contrast(float(before["contrast"]))
             self._active_preset = key
             self._preset_before = before if isinstance(before, dict) else None
             for btn in self._preset_btns:
@@ -5075,6 +5079,7 @@ class SphereDocker(DockWidget):
         color = getattr(self, "_chosen_color", None)
         if color is not None:
             self._chosen_color = self._convert_qcolor(color, old, new)
+        self._commit_recent()       # a pick still waiting has the old numbers
         self._convert_recent(old, new)
         self._space_profile = new
         self._hist_last = self._hist_state()    # new numbers, not a new change
@@ -5205,8 +5210,8 @@ class SphereDocker(DockWidget):
         self._external_preview = False
         try:
             saved = getattr(self, "_ext_smooth_saved", None)
-            if saved is not None:
-                self.processor.set_smooth(saved)
+            if saved is not None and not self._slider_dragging:
+                self.processor.set_smooth(saved)    # (a drag restores it itself)
             self._ext_smooth_saved = None
             # Symmetric with enter: the full-quality final must not average
             # in the preview's cheaper samples.
