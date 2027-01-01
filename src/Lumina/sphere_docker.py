@@ -73,8 +73,8 @@ from .tooltip import TOOLTIP_BG, TOOLTIP_FG, TOOLTIP_BORDER
 # Logging — shared setup in lumina_logging (file handler never holds the
 # log open, so Windows reinstalls can delete the plugin directory).
 # ---------------------------------------------------------------------------
-import os
 
+from . import lumina_logging
 from .lumina_logging import LOG
 
 
@@ -284,10 +284,6 @@ def _settings():
                      _SETTINGS_ORG, _SETTINGS_APP)
 
 
-def _settings_path() -> str:
-    return _settings().fileName()
-
-
 def _migrate_legacy_settings() -> bool:
     """Copy a pre-rename LightingSphere setup into the Lumina settings.
 
@@ -307,7 +303,7 @@ def _migrate_legacy_settings() -> bool:
         for key in keys:
             current.setValue(key, legacy.value(key))
         current.sync()
-        LOG.info("migrated %d settings from %s", len(keys), legacy.fileName())
+        LOG.info("migrated %d settings from LightingSphere", len(keys))
         return True
     except Exception as exc:  # pragma: no cover - migration must never break load
         LOG.exception("_migrate_legacy_settings failed")
@@ -1308,6 +1304,7 @@ class SphereDocker(DockWidget):
                 % (TOOLTIP_BG, TOOLTIP_FG, TOOLTIP_BORDER))
 
     def __init__(self):
+        self._start_log()
         LOG.info("SphereDocker.__init__ START")
         super().__init__()
         self._install_tooltip_style()
@@ -1582,13 +1579,7 @@ class SphereDocker(DockWidget):
         self._start_originals()
         self._rebuild_sphere()
         LOG.info("SphereDocker.__init__ COMPLETE")
-        # Build stamp for bug reports: version + the actual loaded file, so a
-        # stale or half-reinstalled copy is visible in the log (Q3).
-        try:
-            LOG.info("Lumina plugin version=%s module=%s",
-                     PLUGIN_VERSION, os.path.abspath(__file__))
-        except Exception:  # pragma: no cover - UI only
-            pass
+        LOG.info("Lumina plugin version=%s", PLUGIN_VERSION)
 
     # ------------------------------------------------------------------
     # Target color state
@@ -2361,6 +2352,10 @@ class SphereDocker(DockWidget):
         self._settings_panel.bind(self._on_settings_changed, self._on_settings_reset,
                                   self._on_settings_save)
         self._settings_panel.apply_btn.clicked.connect(self._on_apply_selection)
+        self._settings_panel.logs_btn.clicked.connect(self._settings_panel.hide)
+        # Once the popup is gone: closing, it would take the focus back.
+        self._settings_panel.logs_btn.clicked.connect(
+            lambda _c=False: QTimer.singleShot(0, self._open_logs))
         self._settings_panel.sound = self._ui_sound
         self._settings_panel.hide()
         # Watch popup visibility so the gear highlight tracks outside-click
@@ -2587,8 +2582,8 @@ class SphereDocker(DockWidget):
             # sync shows mismatched rows; matching values point at the UI.
             try:
                 h, c, L = self._lch_of(key)
-                LOG.info("TARGET_SYNC version=%s module=%s target=%s lch=(%d,%d,%d) sliders=(%d,%d,%d)",
-                         PLUGIN_VERSION, os.path.abspath(__file__), key,
+                LOG.info("TARGET_SYNC version=%s target=%s lch=(%d,%d,%d) sliders=(%d,%d,%d)",
+                         PLUGIN_VERSION, key,
                          int(round(h)) % 360, int(round(c * 100.0)), int(round(L * 100.0)),
                          self.hue_row.slider.value(),
                          self.saturation_row.slider.value(),
@@ -2982,6 +2977,40 @@ class SphereDocker(DockWidget):
         """Opens Lumina's GitHub Sponsors page in the web browser."""
         if not QDesktopServices.openUrl(QUrl(self.SPONSOR_URL)):
             self._show_cue("Couldn't open a browser: " + self.SPONSOR_URL)
+
+    @staticmethod
+    def _start_log() -> None:
+        """Errors only, unless the user switched on more under Settings > Logs."""
+        try:
+            import platform
+            about = "Lumina %s, %s" % (PLUGIN_VERSION, platform.system())
+            try:
+                from krita import Krita
+                about += ", Krita %s" % Krita.instance().version()
+            except Exception:       # not inside Krita
+                pass
+            lumina_logging.set_about(about)
+            lumina_logging.set_activity(
+                str(_settings().value(lumina_logging.ACTIVITY_KEY, "false")).lower()
+                in ("true", "1"))
+        except Exception:  # pragma: no cover - logging must never break the plugin
+            LOG.exception("_start_log failed")
+
+    def _set_log_activity(self, on: bool) -> None:
+        lumina_logging.set_activity(on)
+        s = _settings()
+        s.setValue(lumina_logging.ACTIVITY_KEY, bool(on))
+        s.sync()
+
+    def _open_logs(self) -> None:
+        from .logs_dialog import LogsDialog
+        dialog = getattr(self, "_logs_dialog", None)
+        if dialog is None or _is_dead(dialog):
+            dialog = self._logs_dialog = LogsDialog(self._set_log_activity, self)
+        dialog.refresh()
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def _copy_hex(self, color: QColor) -> None:
         clip = QApplication.clipboard()
@@ -3450,7 +3479,7 @@ class SphereDocker(DockWidget):
         try:
             self._save_settings()
             self._settings_panel.show_saved()
-            LOG.info("settings saved: %s", _settings_path())
+            LOG.info("settings saved")
         except Exception as exc:  # pragma: no cover - UI only
             LOG.exception("_on_settings_save failed")
 
@@ -4854,7 +4883,21 @@ class SphereDocker(DockWidget):
         shows it again without anyone picking it, and adopting it then
         re-derived Shade and Light from an unchanged base -- or, with Shade
         or Light selected, put the brush colour into that target --
-        overwriting the user's own."""
+        overwriting the user's own.
+
+        At the first look two more count. On a very first run, Krita's own
+        default black: nobody picked it, and taking it up greeted every new
+        user with a black sphere. Later on, one of the Recent picks: Krita
+        remembers the brush between sessions, and a colour picked on the
+        sphere came back as a new base, replacing the saved three. Any other
+        brush colour is taken up as always."""
+        if self._sampler_baseline is None:
+            if not self._settings_restored:
+                if tuple(cur[:3]) == (0, 0, 0):
+                    return True
+            elif getattr(self, "_recent", None) is not None and any(
+                    self._near_rgb(cur, c.getRgb()) for c in self._recent.colors()):
+                return True
         base = self._targets["base"].getRgb()[:3] if "base" in self._targets else None
         return self._near_rgb(cur, base) or self._near_rgb(cur, self._sampler_baseline)
 

@@ -28,7 +28,9 @@ Automated tests don't cover running inside Krita. To test there:
 3. **Fully restart Krita** (it caches the plugin list; reloading is not enough).
 
 Runtime diagnostics land in `lumina_log.txt` next to the plugin —
-useful, but never commit it.
+useful, but never commit it. Only errors are written until you tick **Log what
+I use** under Settings → **Logs...**; tick it while developing. It keeps itself under 2 MB by dropping its
+oldest lines.
 
 ## Conventions
 

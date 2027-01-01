@@ -52,9 +52,10 @@ panel and the canvas helps a lot. -->
 - OS: <!-- e.g. Fedora 41, Windows 11 -->
 - Presets or settings changed from the defaults:
 
-**Log lines:** if you can, paste the relevant lines from `lumina_log.txt`. It
-sits next to the plugin files; under flatpak that is
-`~/.var/app/org.kde.krita/data/krita/pykrita/Lumina/lumina_log.txt`. Slider
-drags log their values; external-colour drags log `EXT_SUMMARY` lines.
+**Log lines:** in Lumina, open Settings (the gear) → **Logs...** and click
+**Copy for a GitHub issue**, then paste here. **See what you'd share** shows the
+exact text first; it holds no folder paths or picture names. Lumina never sends
+anything by itself. If you can make the problem happen again, tick **Log what I
+use** there first: it adds the colours and controls you used.
 
 <!-- Found a security problem? Please don't file it here: see SECURITY.md. -->

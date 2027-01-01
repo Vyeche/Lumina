@@ -81,6 +81,7 @@ def new_panel():
     d = SD.SphereDocker()
     d._send_to_krita = lambda c: None      # no Krita here
     d._save_settings = lambda: None
+    d._mascot.set_enabled(False)           # its bubble would cover the panel
     d.resize(PANEL_W, PANEL_H)
     d.show()
     pump(0.2)
