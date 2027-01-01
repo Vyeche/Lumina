@@ -81,18 +81,19 @@ class HDRRenderEngine(ColorEngine):
 
         Identical to :meth:`ColorEngine._contrast_luma` for luma <= 1.0, and
         its natural continuation above it. C1-continuous at luma == 1.0:
-        both branches have slope ``contrast`` there, and at contrast 1.0 the
+        both branches have the same slope there, and at contrast 1.0 the
         whole curve is the identity.
         """
         centered = 2.0 * luma - 1.0
-        shaped = math.copysign(abs(centered) ** contrast, centered)
+        power = ColorEngine._contrast_power_for(contrast)
+        shaped = math.copysign(abs(centered) ** power, centered)
         return 0.5 + 0.5 * shaped
 
     def _build_ext_lut(self) -> None:
         key = (float(self.contrast), self.ext_max, self.EXT_LUT_SIZE)
         if key == self._ext_lut_key:
             return
-        contrast = max(0.5, min(2.0, float(self.contrast)))
+        contrast = float(self.contrast)
         n = self.EXT_LUT_SIZE
         # Index 0 sits exactly on luma == 1.0 so the extension joins the stock
         # table without a step.

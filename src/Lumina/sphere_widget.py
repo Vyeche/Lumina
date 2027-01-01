@@ -271,6 +271,10 @@ class SphereWidget(QWidget):
     # Mouse handling
     # ------------------------------------------------------------------
     def mousePressEvent(self, event):
+        if event.button() != Qt.LeftButton:
+            # Right-click is the panel's menu: it must not change the brush.
+            event.ignore()
+            return
         try:
             LOG.info("mousePressEvent")
             self._pointer_down = True
@@ -306,6 +310,9 @@ class SphereWidget(QWidget):
             LOG.exception("mouseMoveEvent failed")
 
     def mouseReleaseEvent(self, event):
+        if event.button() != Qt.LeftButton:
+            event.ignore()
+            return
         try:
             self._pointer_down = False
             self._shift_pick = False

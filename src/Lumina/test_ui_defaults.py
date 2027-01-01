@@ -70,9 +70,9 @@ def test_typed_percent_and_raw():
     _app_or_skip()
     from Lumina.sphere_docker import LabeledSliderRow, Accent
     r = LabeledSliderRow(Accent.NEUTRAL, "Tone", 100, hi=200)
-    r._value.setText("86%")
+    r._value.setText("86%")                 # the row shows "100%" for 100
     r._value.returnPressed.emit()
-    assert r.slider.value() == 172
+    assert r.slider.value() == 86
     r._value.setText("90")
     r._value.returnPressed.emit()
     assert r.slider.value() == 90
@@ -2453,7 +2453,7 @@ def test_migration_moves_only_values_still_at_an_old_default():
 @requires_qt
 def test_old_settings_file_migrates_once_and_keeps_custom_values(tmp_path, monkeypatch):
     """A 2.6.0-style v5 file: untouched defaults load as today's, a value the
-    user set stays, the version is written as 6, and a second load changes
+    user set stays, the version is written as 7, and a second load changes
     nothing. Shininess survives a restart exactly (it was saved as an int)."""
     _app_or_skip()
     from PyQt5.QtCore import QSettings
@@ -2471,9 +2471,10 @@ def test_old_settings_file_migrates_once_and_keeps_custom_values(tmp_path, monke
     assert round(eng.sky_bounce * 100) == 2 and round(eng.ground_bounce * 100) == 1
     assert round(eng.spec_max * 100) == 61 and abs(eng.shininess - SD.SHININESS_REF) < 1e-6
     assert (round(eng.light_azimuth), round(eng.light_elevation)) == (304, 41)
-    assert abs(eng.contrast - 1.30) < 1e-6           # the user's own value stays
+    # The user's own value stays: 130 is now 62, for the same look (#137).
+    assert abs(eng.contrast - 0.62) < 1e-6
     d._save_settings()
-    assert int(store.value("version")) == 6
+    assert int(store.value("version")) == 7
     assert abs(float(store.value("specular")) - SD.SHININESS_REF) < 1e-6
     # A user who moves Rim back to 14 on v6 keeps it.
     store.setValue("rim", 14)
@@ -2503,7 +2504,7 @@ def test_a_v5_file_written_by_2_7_is_not_migrated(tmp_path, monkeypatch):
     assert round(eng.rim_light * 100) == 14
     assert round(eng.spec_max * 100) == 80 and abs(eng.shininess - 12) < 1e-6
     d._save_settings()
-    assert int(store.value("version")) == 6
+    assert int(store.value("version")) == 7
 
 
 @requires_qt
@@ -2599,3 +2600,367 @@ def test_a_flash_timer_never_fires_on_a_deleted_widget():
         app.processEvents()
         time.sleep(0.01)
     # The conftest hook fails this test if the restore raised.
+
+
+@requires_qt
+def test_the_panel_fits_a_narrow_dock_and_scrolls_below_that():
+    """The slider values, Redo and the eyedropper were cut off at the right
+    edge of a narrow dock, with no way to scroll to them."""
+    _app_or_skip()
+    from PyQt5.QtCore import Qt
+    from Lumina.sphere_docker import LabeledSliderRow, SphereDocker
+    d = SphereDocker()
+    for row in d.findChildren(LabeledSliderRow):
+        assert row.minimumSizeHint().width() <= 282     # the sphere row's width
+    assert d._scroll.horizontalScrollBarPolicy() == Qt.ScrollBarAsNeeded
+
+
+@requires_qt
+def test_every_control_has_a_name_for_screen_readers():
+    _app_or_skip()
+    from PyQt5.QtWidgets import QAbstractButton, QComboBox, QLineEdit, QSlider
+    from Lumina.sphere_docker import SphereDocker
+    d = SphereDocker()
+    controls = [w for kind in (QAbstractButton, QComboBox, QLineEdit, QSlider,
+                               SphereDocker.TargetDot)
+                for w in d.findChildren(kind)]
+    assert len(controls) > 50
+    unnamed = [w for w in controls if not w.accessibleName()
+               and not (isinstance(w, QAbstractButton) and w.text())]
+    assert unnamed == []
+    d._select_target("shadow")
+    assert d._target_dots["shadow"].accessibleName() == "Shade, selected"
+    assert d._target_dots["base"].accessibleName() == "Base"
+    assert d.hue_row.slider.accessibleName().startswith("Hue (")
+
+
+def _focus(widget, reason, kind=None):
+    from PyQt5.QtCore import QEvent
+    from PyQt5.QtGui import QFocusEvent
+    QtWidgets.QApplication.sendEvent(
+        widget, QFocusEvent(kind or QEvent.FocusIn, reason))
+
+
+@requires_qt
+def test_keyboard_focus_is_shown_and_a_click_does_not_show_it():
+    _app_or_skip()
+    from PyQt5.QtCore import QEvent, Qt
+    from Lumina.sphere_docker import SphereDocker
+    d = SphereDocker()
+    d.show()
+    ring = d._focus_ring
+    for w in (d._gear_btn, d._target_dots["light"], d.hue_row.slider,
+              d._sphere, d.advanced._header):
+        _focus(w, Qt.MouseFocusReason)
+        assert ring.isHidden()
+        _focus(w, Qt.TabFocusReason)
+        assert not ring.isHidden() and ring.parentWidget() is w
+        _focus(w, Qt.TabFocusReason, QEvent.FocusOut)
+        assert ring.isHidden()
+    popup = d._settings_panel
+    _focus(popup.hex_cb, Qt.TabFocusReason)
+    assert popup._focus_ring.geometry().contains(popup.hex_cb.geometry())
+
+
+@requires_qt
+def test_target_dots_and_the_advanced_header_work_from_the_keyboard():
+    _app_or_skip()
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtTest import QTest
+    from Lumina.sphere_docker import SphereDocker
+    d = SphereDocker()
+    d.show()
+    QTest.keyClick(d._target_dots["light"], Qt.Key_Space)
+    assert d._active_target == "light"
+    QTest.keyClick(d._target_dots["base"], Qt.Key_Return)
+    assert d._active_target == "base"
+    header = d.advanced._header
+    was = d.advanced.is_expanded()
+    QTest.keyClick(header, Qt.Key_Space)
+    assert d.advanced.is_expanded() is not was
+    assert header.accessibleName() == "Advanced, %s" % ("closed" if was else "open")
+    QTest.keyClick(header, Qt.Key_Return)
+    assert d.advanced.is_expanded() is was
+
+
+@requires_qt
+def test_the_hex_edit_label_looks_the_same_on_a_first_start():
+    _app_or_skip()
+    from Lumina.sphere_docker import SphereDocker
+    d = SphereDocker()                      # no saved settings
+    first = d._hex_lock_btn.styleSheet()
+    assert "bold" in first
+    d._set_hex_locked(True)
+    assert d._hex_lock_btn.styleSheet() == first
+
+
+@requires_qt
+def test_a_slider_dragged_to_its_end_and_back_keeps_the_colour():
+    """Value to black or white, or Sat to grey, and back lost the colour."""
+    _app_or_skip()
+    from PyQt5.QtGui import QColor
+    from Lumina.sphere_docker import SphereDocker
+    d = SphereDocker()
+    for name in ("#c83c3c", "#3060c0", "#f0c090", "#101830"):
+        for row in (d.light_row, d.saturation_row):
+            for end in (0, 100):
+                d._distribute_from(QColor(name))
+                start = row.value()
+                for v in (end, start):
+                    row.slider.setValue(v)
+                was, now = QColor(name), d._targets["base"]
+                # (a step is 1%, so a few levels of rounding remain)
+                assert max(abs(a - b) for a, b in zip(was.getRgb(), now.getRgb())) <= 4, \
+                    (name, end, now.name())
+
+
+@requires_qt
+def test_pure_colours_survive_one_slider_step():
+    _app_or_skip()
+    from PyQt5.QtGui import QColor
+    from Lumina.sphere_docker import SphereDocker
+    d = SphereDocker()
+    for name in ("#0000ff", "#0000b4", "#00ff00", "#ff0000"):
+        d._distribute_from(QColor(name))
+        v = d.light_row.value()
+        d.light_row.slider.setValue(v - 1)
+        was, now = QColor(name), d._targets["base"]
+        assert max(abs(a - b) for a, b in zip(was.getRgb(), now.getRgb())) <= 16, now.name()
+
+
+@requires_qt
+def test_every_slider_value_survives_restarts():
+    """Values were cut, not rounded, when saved, so some crept down at each
+    start; Rim, Sky and Ground were capped far below what their sliders allow."""
+    _app_or_skip()
+    from Lumina.sphere_docker import SphereDocker
+    rows = {"contrast_row": (58, 113, 115, 116), "tone_row": (57, 58, 114),
+            "power_row": (29, 58, 116), "ambient_row": (28, 29, 57),
+            "glow_row": (29, 57, 58), "rim_row": (29, 30),
+            "sky_row": (3, 10), "ground_row": (3, 5)}
+    for i in range(4):
+        d = SphereDocker()
+        want = {name: vals[i % len(vals)] for name, vals in rows.items()}
+        for name, v in want.items():
+            getattr(d, name).slider.setValue(v)
+        for _ in range(2):
+            d._save_settings()
+            d = SphereDocker()
+            assert {n: getattr(d, n).value() for n in want} == want
+    d.mixer_row._on_click("Additive")
+    d._save_settings()
+    assert SphereDocker().mixer_row.mode() == "Additive"
+    assert d.rim_row.slider.maximum() == 30
+
+
+@requires_qt
+def test_the_first_base_level_step_after_a_restart_is_small():
+    _app_or_skip()
+    from Lumina.sphere_docker import SphereDocker
+    d = SphereDocker()
+    d.color_row.slider.setValue(70)
+    was = d._targets["base"].name()
+    d._save_settings()
+    d = SphereDocker()
+    assert d._targets["base"].name() == was and d.color_row.value() == 70
+    red = d._targets["base"].red()
+    d.color_row.slider.setValue(69)
+    assert red - 4 <= d._targets["base"].red() < red
+
+
+@requires_qt
+def test_raising_base_level_keeps_the_hue_of_a_new_pick():
+    _app_or_skip()
+    from PyQt5.QtGui import QColor
+    from Lumina.sphere_docker import SphereDocker
+    d = SphereDocker()
+    d.color_row.slider.setValue(30)
+    d._distribute_from(QColor("#c86432"))
+    hue = QColor("#c86432").hue()
+    d.color_row.slider.setValue(100)
+    assert abs(d._targets["base"].hue() - hue) <= 1
+
+
+@requires_qt
+def test_other_settings_leave_a_broad_highlight_alone():
+    _app_or_skip()
+    from Lumina.sphere_docker import SphereDocker
+    d = SphereDocker()
+    d.specular_row.slider.setValue(3)
+    d._toggle_settings()
+    d._settings_panel.hex_cb.click()
+    assert d.processor.engine.shininess == 3
+    d._settings_panel.highlight_size.setValue(50)   # its own slider still works
+    assert d.processor.engine.shininess > 8
+    d._settings_panel.hide()
+
+
+@requires_qt
+def test_only_the_left_button_picks_from_the_sphere():
+    _app_or_skip()
+    from PyQt5.QtCore import QPoint, Qt
+    from PyQt5.QtTest import QTest
+    from Lumina.sphere_docker import SphereDocker
+    d = SphereDocker()
+    d.show()
+    sent = []
+    d._sphere._brush_cb = lambda c: sent.append(c.name())
+    d._rebuild_sphere_now()                     # something to pick from
+    c = d._sphere.rect().center()
+    for button in (Qt.RightButton, Qt.MiddleButton):
+        QTest.mouseClick(d._sphere, button, Qt.NoModifier, QPoint(c))
+    assert sent == []
+    QTest.mouseClick(d._sphere, Qt.LeftButton, Qt.NoModifier, QPoint(c))
+    assert sent
+
+
+@requires_qt
+def test_before_puts_back_the_selected_target_only():
+    _app_or_skip()
+    from PyQt5.QtGui import QColor
+    from Lumina.sphere_docker import SphereDocker
+    d = SphereDocker()
+    d._select_target("light")
+    assert d._original_color == d._targets["light"]
+    was = {k: c.name() for k, c in d._targets.items()}
+    d._targets["light"] = QColor("#123456")
+    d._revert_to_original()
+    assert {k: c.name() for k, c in d._targets.items()} == was
+
+
+@requires_qt
+def test_undo_and_recent_picks_follow_the_layers_colour_space():
+    """Their numbers stayed in the old space after a switch to another layer."""
+    _app_or_skip()
+    from PyQt5.QtGui import QColor
+    from Lumina.sphere_docker import SphereDocker
+    d = SphereDocker()
+    space = ["A"]
+    d._working_profile = lambda: space[0]
+    # Stand-in profiles: B stores red and blue the other way round.
+    d._convert_qcolor = lambda c, a, b: \
+        QColor(c.blue(), c.green(), c.red()) if a != b else QColor(c)
+    d._space_profile = "A"
+    d._recent.set_colors(["*#102030", "#405060"])
+    d._distribute_from(QColor("#20c040"))
+    d._update_preview()
+    d._hist_commit()
+    d._distribute_from(QColor("#c02010"))
+    d._update_preview()
+    space[0] = "B"
+    d._sync_working_space()                     # (the red was still settling)
+    steps = len(d._hist_undo)
+    assert not d._hist_timer.isActive()         # the switch is no undo step
+    assert d._recent.saved() == "*#302010,#605040"
+    d._undo_targets()
+    assert d._targets["base"].name() == "#40c020"
+    assert len(d._hist_undo) == steps - 1
+    space[0] = "A"
+    d._sync_working_space()
+    assert d._recent.saved() == "*#102030,#405060"
+    d._redo_targets()
+    assert d._targets["base"].name() == "#c02010"
+
+
+@requires_qt
+def test_smoothing_comes_back_when_a_drag_overlaps_a_krita_colour_change():
+    _app_or_skip()
+    from Lumina.sphere_docker import SphereDocker
+    for order in ("krita first", "slider first"):
+        d = SphereDocker()
+        full = d.processor.engine.smooth
+        assert full > 0
+        steps = [d._enter_external_preview, d._on_slider_drag_begin]
+        for step in (steps if order == "krita first" else steps[::-1]):
+            step()
+        d._on_slider_drag_end() if order == "slider first" else d._exit_external_preview()
+        d._exit_external_preview() if order == "slider first" else d._on_slider_drag_end()
+        assert d.processor.engine.smooth == full, order
+
+
+@requires_qt
+def test_an_abandoned_eyedropper_does_not_pull_the_old_tool_back(monkeypatch):
+    _app_or_skip()
+    import types
+    from Lumina.sphere_docker import SphereDocker
+    triggered = []
+    action = types.SimpleNamespace(objectName=lambda: "KritaShape/KisToolBrush",
+                                   trigger=lambda: triggered.append(1))
+    app = types.SimpleNamespace(actions=lambda: [action])
+    fake = types.ModuleType("krita")
+    fake.Krita = types.SimpleNamespace(instance=lambda: app)
+    monkeypatch.setitem(sys.modules, "krita", fake)
+    d = SphereDocker()
+    d._start_sampler_watch = lambda: None
+    for tool, wanted in (("KritaFill/KisToolFill", []), (d.SAMPLER_TOOL, [1])):
+        d._active_tool_name = lambda _app, tool=tool: tool
+        d._sampler_prev_tool = "KritaShape/KisToolBrush"
+        d._eyedropper_btn.setChecked(True)
+        d._restore_previous_tool()
+        assert triggered == wanted
+        assert d._sampler_prev_tool is None and not d._eyedropper_btn.isChecked()
+
+
+@requires_qt
+def test_closing_the_panel_forgets_a_background_render():
+    _app_or_skip()
+    import threading
+    from Lumina.sphere_docker import SphereDocker
+    d = SphereDocker()
+    d._full_pool = type("Pool", (), {"shutdown": lambda self, wait: None})()
+    stop = threading.Event()
+    d._full_running = (1, None, "", 0.0, None, stop)
+    d._teardown()
+    assert stop.is_set() and d._full_running is None
+
+
+def test_higher_contrast_deepens_and_every_step_counts():
+    """The slider ran backwards, and 0-50 did nothing (#137)."""
+    from Lumina.color_engine import ColorEngine
+    for luma, sign in ((0.2, -1), (0.8, 1)):
+        vals = [sign * ColorEngine._contrast_luma(luma, c / 100.0) for c in range(0, 201, 5)]
+        assert all(b > a for a, b in zip(vals, vals[1:])), luma
+        assert abs(ColorEngine._contrast_luma(luma, 1.0) - luma) < 1e-9
+
+
+def test_old_contrast_numbers_keep_their_look():
+    from Lumina.color_engine import ColorEngine
+    from Lumina.sphere_docker import convert_old_contrast
+    for old in range(0, 201):
+        was = max(0.5, min(2.0, old / 100.0))       # the exponent it used to be
+        now = ColorEngine._contrast_power_for(convert_old_contrast(old) / 100.0)
+        assert abs(now / was - 1.0) < 0.005, old
+    assert convert_old_contrast(100) == 100
+
+
+@requires_qt
+def test_a_saved_contrast_is_converted_once(tmp_path, monkeypatch):
+    _app_or_skip()
+    from PyQt5.QtCore import QSettings
+    import Lumina.sphere_docker as SD
+    store = QSettings(str(tmp_path / "Lumina.ini"), QSettings.IniFormat)
+    store.setValue("version", 6)
+    store.setValue("contrast", 128)
+    store.sync()
+    monkeypatch.setattr(SD, "_settings", lambda: store)
+    artistic = next(p for p in SD._PRESETS if p["key"] == "artistic")["values"]
+    for _ in range(3):
+        d = _switch_docker()
+        assert d.contrast_row.value() == artistic["contrast"] == 64
+        d._save_settings()
+
+
+def test_neighbouring_colours_get_neighbouring_lights():
+    """Near teal the Light jumped from green to blue (#137)."""
+    import colorsys
+    from Lumina import derivation as D
+    for sat, val in ((0.9, 0.6), (0.6, 0.9), (1.0, 0.35), (1.0, 1.0)):
+        prev = None
+        for i in range(0, 3601):
+            rgb = tuple(round(255 * v) for v in colorsys.hsv_to_rgb((i % 3600) / 3600.0, sat, val))
+            light = D.derive(rgb)[1]
+            if prev is not None:
+                step = max(abs(a - b) for a, b in zip(rgb, prev[0]))
+                jump = max(abs(a - b) for a, b in zip(light, prev[1]))
+                assert jump <= 12 * max(1, step), (rgb, prev, light)
+            prev = (rgb, light)

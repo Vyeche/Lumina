@@ -59,7 +59,7 @@ from .color_processor import SphereColorProcessor
 from .color_engine import SPEC_KNEE, SPEC_KNEE_MIN, SPEC_KNEE_MAX
 from .sphere_widget import EDGE_GLIDE, SphereWidget
 from .color_controls import (Accent, ColorSampler, ColorSlider,
-                             CollapsibleSection, RecentColors, SettingsPanel,
+                             CollapsibleSection, FocusRing, RecentColors, SettingsPanel,
                              KnobRipple, SparkleBurst, SweatEmitter,
                              TypedReadout, _flash_clamped, run_later)
 from .tooltip import set_tooltip as _set_tooltip
@@ -136,7 +136,9 @@ PLUGIN_VERSION = "2.11.0"
 # v6 moves values still at an old default to the current one (issue #57):
 # 2.7.0 recalibrated the lighting defaults without a version bump, so
 # settings saved on 2.5.1 / 2.6.0 kept the old ones until a Reset.
-SETTINGS_VERSION = 6
+# v7 turns Contrast the right way round (issue #137): saved numbers are
+# converted so a saved look stays as it was.
+SETTINGS_VERSION = 7
 UI_SOUND_KEY = "sound/ui"     # the panel's click sounds (kept apart from the
                               # versioned settings: a new key needs no migration)
 
@@ -215,6 +217,12 @@ V6_DEFAULT_CHANGES = {
     "specular": ((3, 8), SHININESS_REF),
 }
 V6_LIGHT_CHANGE = ((287, 45), (DEFAULT_AZIMUTH, DEFAULT_ELEVATION))
+
+
+def convert_old_contrast(old: float) -> int:
+    """A Contrast saved before v7 (0-200, higher was flatter, under 50 did
+    nothing) as the number that gives the same look today."""
+    return int(round(100.0 * (1.0 - math.log2(max(50.0, min(200.0, old)) / 100.0))))
 
 
 def migrate_settings_defaults(values: dict, saved_version: int):
@@ -328,49 +336,49 @@ _PRESETS = (
      "accent": Accent.AMBER,
      "tip": "Artistic: bright white highlights, high contrast",
      "values": {"highlight": (1, 0.985, 0.97), "ambient": 6, "intensity": 105,
-                "contrast": 128, "specular": 12, "diffuse": 60, "glow": 0,
+                "contrast": 64, "specular": 12, "diffuse": 60, "glow": 0,
                 "tone": 112, "mixer": "Blended", "spec_max": 80, "rim": 14,
                 "rim_mix": 50, "sky": 2, "ground": 1}},
     {"key": "real", "label": "Real", "glyph": "layers",
      "accent": Accent.PURPLE,
      "tip": "Real-world: warm highlights, soft natural contrast",
      "values": {"highlight": (1, 0.86, 0.7), "ambient": 12, "intensity": 100,
-                "contrast": 88, "specular": 7, "diffuse": 80, "glow": 0,
+                "contrast": 118, "specular": 7, "diffuse": 80, "glow": 0,
                 "tone": 96, "mixer": "Blended", "spec_max": 52, "rim": 8,
                 "rim_mix": 40, "sky": 5, "ground": 5}},
     {"key": "nocturne", "label": "Nocturne", "glyph": "moon",
      "accent": Accent.BLUE,
      "tip": "Nocturne: low key, cool moonlight, deep shadow",
      "values": {"highlight": (0.6, 0.74, 1), "ambient": 1, "intensity": 20,
-                "contrast": 118, "specular": 14, "diffuse": 55, "glow": 0,
+                "contrast": 76, "specular": 14, "diffuse": 55, "glow": 0,
                 "tone": 78, "mixer": "Blended", "spec_max": 60, "rim": 28,
                 "rim_mix": 90, "sky": 8, "ground": 0}},
     {"key": "gloss", "label": "Gloss", "glyph": "gloss",
      "accent": Accent.CYAN,
      "tip": "Gloss: tight bright highlight, slick and punchy",
      "values": {"highlight": (1, 0.995, 0.99), "ambient": 7, "intensity": 100,
-                "contrast": 115, "specular": 48, "diffuse": 20, "glow": 0,
+                "contrast": 80, "specular": 48, "diffuse": 20, "glow": 0,
                 "tone": 108, "mixer": "Blended", "spec_max": 100, "rim": 18,
                 "rim_mix": 40, "sky": 3, "ground": 1}},
     {"key": "matte", "label": "Matte", "glyph": "disc",
      "accent": Accent.NEUTRAL,
      "tip": "Matte: even clay-like falloff, no specular hotspot",
      "values": {"highlight": (0.94, 0.94, 0.92), "ambient": 22, "intensity": 80,
-                "contrast": 76, "specular": 2, "diffuse": 100, "glow": 0,
+                "contrast": 140, "specular": 2, "diffuse": 100, "glow": 0,
                 "tone": 84, "mixer": "Blended", "spec_max": 6, "rim": 3,
                 "rim_mix": 50, "sky": 8, "ground": 5}},
     {"key": "neon", "label": "Neon", "glyph": "bolt",
      "accent": Accent.GREEN,
      "tip": "Neon: saturated and blooming, coloured light",
      "values": {"highlight": (0.55, 1, 1), "ambient": 3, "intensity": 105,
-                "contrast": 122, "specular": 16, "diffuse": 45, "glow": 85,
+                "contrast": 71, "specular": 16, "diffuse": 45, "glow": 85,
                 "tone": 145, "mixer": "Additive", "spec_max": 75, "rim": 30,
                 "rim_mix": 75, "sky": 2, "ground": 1}},
     {"key": "candle", "label": "Candle", "glyph": "flame",
      "accent": Accent.AMBER,
      "tip": "Candle: warm amber highlights, dim room, deep shadows",
      "values": {"highlight": (1, 0.58, 0.22), "ambient": 2, "intensity": 55,
-                "contrast": 115, "specular": 18, "diffuse": 65, "glow": 5,
+                "contrast": 80, "specular": 18, "diffuse": 65, "glow": 5,
                 "tone": 100, "mixer": "Blended", "spec_max": 65, "rim": 5,
                 "rim_mix": 35, "sky": 0, "ground": 2}},
 )
@@ -470,7 +478,7 @@ class LabeledSliderRow(QWidget):
 
         # Color-coded thin slider.
         self.slider = ColorSlider(accent, orientation=Qt.Horizontal)
-        self.slider.setMinimumWidth(120)
+        self.slider.setMinimumWidth(self.SLIDER_MIN)
         # Range first, then value. Setting the value against Qt's default
         # 0-99 range and widening afterwards silently clamped anything above 99
         # and left the handle short of where it was asked to be.
@@ -489,6 +497,12 @@ class LabeledSliderRow(QWidget):
             lambda v: self._value.mark_committed(self._format_value(v)))
         self._value.mark_committed(self._format_value(value))
         self._value.returnPressed.connect(self._on_value_typed)
+        self._name_controls(label)
+
+    def _name_controls(self, text: str) -> None:
+        """Names for screen readers: neither control has text of its own."""
+        self.slider.setAccessibleName(text)
+        self._value.setAccessibleName(text + " value")
 
     def _format_value(self, v) -> str:
         return format_slider_value(v, self._unit)
@@ -534,15 +548,18 @@ class LabeledSliderRow(QWidget):
         elided = metrics.elidedText(text, Qt.ElideRight, self.LABEL_WIDTH)
         self._label.setText(elided)
         _set_tooltip(self._label, text)
+        self._name_controls(text)
         self._label.setMinimumWidth(self.LABEL_WIDTH)
 
-    #: Caption column width. The rows are dot(5) + label + slider(120 min) +
-    #: margins(20) + spacing(20), and the whole thing has to fit inside the
-    #: docker's natural 281px. Anything above ~100 here widens the panel, which
-    #: is why the caption is short ("Hue (high)") and elided rather than spelled
-    #: out. Verified: with no minimum at all the panel is 281px, so this value
-    #: is what holds it there.
+    #: Caption column width. The rows are dot(5) + label + slider + readout(40)
+    #: + margins(20) + spacing(30), and have to fit in the 282px the sphere
+    #: needs between its preset columns. Anything above ~96 here widens the
+    #: panel, which is why the caption is short ("Hue (high)") and elided
+    #: rather than spelled out.
     LABEL_WIDTH = 96
+    #: The slider gives way first when the panel is narrow. At 120 the rows
+    #: needed 311px and the values were cut off at the panel's right edge.
+    SLIDER_MIN = 90
 
 
 class ToolButton(QPushButton):
@@ -1074,15 +1091,18 @@ class MixerRow(QWidget):
         row.setContentsMargins(10, 6, 10, 6)
         row.setSpacing(6)
 
+        # The dot and caption match the slider rows above.
         dot = QFrame()
-        dot.setFixedSize(4, 12)
+        dot.setFixedSize(5, 16)
         dot.setStyleSheet("background-color: %s; border-radius: 2px;"
                           % Accent.NEUTRAL.name())
         row.addWidget(dot)
+        row.addSpacing(4)
 
         cap = QLabel(self.CAPTION)
-        cap.setFixedWidth(52)
-        cap.setStyleSheet("QLabel { color: %s; font-size: 10px; }" % TEXT_DIM.name())
+        cap.setFixedWidth(46)
+        cap.setStyleSheet("QLabel { color: %s; font-size: 11px; font-weight: 600; "
+                          "letter-spacing: 0.3px; }" % TEXT_DIM.name())
         row.addWidget(cap)
 
         for mode in self.MODES:
@@ -1158,6 +1178,7 @@ class LightTypeIconRow(QWidget):
             btn = ToolButton(Accent.NEUTRAL, checked=(mode == current),
                              glyph=self.GLYPHS[mode])
             _set_tooltip(btn, self.TIPS[mode])
+            btn.setAccessibleName(mode + " lamp")
             btn.clicked.connect(lambda _c, m=mode: self._on_click(m))
             cv.addWidget(btn, alignment=Qt.AlignCenter)
             cap = QLabel(mode)
@@ -1218,9 +1239,9 @@ class SphereDocker(DockWidget):
         "light":  QColor(248, 196, 72),
     }
     TARGET_LABELS = {
-        "shadow": "Shadow color (hue of the darkest areas)",
-        "base":   "Base color (the color of the object)",
-        "light":  "Light color (highlight; also controls brightness of light and shadow)",
+        "shadow": "Shadow colour (hue of the darkest areas)",
+        "base":   "Base colour (the colour of the object)",
+        "light":  "Light colour (highlight; also controls brightness of light and shadow)",
     }
     # Short captions under the target row; the same words as EDIT SHADE /
     # EDIT BASE / EDIT LIGHT.
@@ -1297,7 +1318,7 @@ class SphereDocker(DockWidget):
         self._targets = {k: QColor(v) for k, v in self.DEFAULT_TARGETS.items()}
         # Left block of the split swatch: the committed "original" colour.
         # Seeded from the default base so it is never an empty placeholder.
-        self._original_color = QColor(self.DEFAULT_TARGETS["base"])
+        self._originals = {k: QColor(c) for k, c in self.DEFAULT_TARGETS.items()}
         # Colour chosen on the sphere to draw with; shown in the active swatch.
         self._chosen_color = None
         self._chosen_color = None    # colour picked on the sphere, shown in the active swatch
@@ -1319,6 +1340,7 @@ class SphereDocker(DockWidget):
         # row scales *relatively* (new/old), so this is the anchor that makes
         # a 100->70 drag telescope to exactly x0.70.
         self._base_level_last = 100
+        self._lch_exact = {}        # target -> (rgb, the (h, c, L) that made it)
         # Hue/saturation of the last non-black base. Scaling to exactly zero
         # destroys hue information (black x factor = black), so raising the
         # slider again rebuilds from this memory instead of staying black.
@@ -1449,10 +1471,10 @@ class SphereDocker(DockWidget):
         self.power_row = LabeledSliderRow(Accent.AMBER, "Intensity",
                                           int(round(_eng.light_intensity * 100)),
                                           hi=200)
-        _set_tooltip(self.hue_row, "Hue of the active target color")
-        _set_tooltip(self.saturation_row, "Saturation of the active target color")
-        _set_tooltip(self.light_row, "Brightness of the base target color")
-        _set_tooltip(self.contrast_row, "Sharpness of the light-to-shadow falloff (100 is neutral)")
+        _set_tooltip(self.hue_row, "Hue of the active target colour")
+        _set_tooltip(self.saturation_row, "Saturation of the active target colour")
+        _set_tooltip(self.light_row, "Brightness of the base target colour")
+        _set_tooltip(self.contrast_row, "Contrast between light and shadow: higher deepens, lower softens (100 is neutral)")
         _set_tooltip(self.power_row, "Scene light level: scales Sun, Point, Spot and Area together (mirrors Advanced Intensity)")
         LOG.info("4 primary slider rows created")
 
@@ -1479,15 +1501,17 @@ class SphereDocker(DockWidget):
         # Environment accents (rim strength/sky mix, sky/ground bounce).
         # Kept in Advanced, not the main panel: they shape the lighting
         # model rather than the color being picked.
-        self.rim_row = LabeledSliderRow(Accent.PURPLE, "Rim", 10)
+        # Their ranges are the ones loading allows: at 0-100, anything higher
+        # was cut back at the next start.
+        self.rim_row = LabeledSliderRow(Accent.PURPLE, "Rim", 10, hi=30)
         self.rim_mix_row = LabeledSliderRow(Accent.PURPLE, "Rim Tint", 60)
-        self.sky_row = LabeledSliderRow(Accent.BLUE, "Sky", 2)
-        self.ground_row = LabeledSliderRow(Accent.AMBER, "Ground", 1)
+        self.sky_row = LabeledSliderRow(Accent.BLUE, "Sky", 2, hi=10)
+        self.ground_row = LabeledSliderRow(Accent.AMBER, "Ground", 1, hi=5)
         _set_tooltip(self.rim_row, "Rim edge strength (accent, not a second key light)")
-        _set_tooltip(self.rim_mix_row, "Rim tint: key color to sky color")
+        _set_tooltip(self.rim_mix_row, "Rim tint: key colour to sky colour")
         _set_tooltip(self.sky_row, "Sky bounce from above in the shadows")
         _set_tooltip(self.ground_row, "Ground bounce from below in the shadows")
-        _set_tooltip(self.color_row, "Overall brightness of the base color, preserves hue and saturation")
+        _set_tooltip(self.color_row, "Overall brightness of the base colour, preserves hue and saturation")
         _set_tooltip(self.intensity_row, "Scene light level (mirrors the primary Intensity row)")
         _set_tooltip(self.ambient_row, "Fill light softening the shadowed areas")
         _set_tooltip(self.specular_row, "Highlight width: low is broad, high is tight")
@@ -1524,6 +1548,7 @@ class SphereDocker(DockWidget):
             btn = ToolButton(preset["accent"], checked=False,
                              glyph=preset["glyph"])
             btn.key = preset["key"]
+            btn.setAccessibleName(preset["label"] + " preset")
             _set_tooltip(btn, preset["tip"] + " (click again to turn off)")
             btn.clicked.connect(
                 lambda _c, k=preset["key"]: self._on_preset_clicked(k, True))
@@ -1554,6 +1579,7 @@ class SphereDocker(DockWidget):
             self._hist_timer.stop()
             self._hist_last = self._hist_state()
             self._sync_history_buttons()
+        self._start_originals()
         self._rebuild_sphere()
         LOG.info("SphereDocker.__init__ COMPLETE")
         # Build stamp for bug reports: version + the actual loaded file, so a
@@ -1579,16 +1605,32 @@ class SphereDocker(DockWidget):
     # ------------------------------------------------------------------
     # Split color preview swatch: original (left) / active (right)
     # ------------------------------------------------------------------
+    @property
+    def _original_color(self):
+        """The selected target's Before colour: each target has its own."""
+        return self._originals.get(self._active_target)
+
+    @_original_color.setter
+    def _original_color(self, color) -> None:
+        self._originals[self._active_target] = QColor(color)
+
     def _set_base_color(self, color: QColor) -> None:
         """Assign the base (active) color shown in the right swatch block."""
         self._targets["base"] = QColor(color)
+
+    def _start_originals(self) -> None:
+        """Shade and Light start from the colours they have now. (Base keeps
+        its default, as before.)"""
+        for key in ("shadow", "light"):
+            self._originals[key] = QColor(self._targets[key])
+        self._update_preview()
 
     def _revert_to_original(self) -> None:
         """Left swatch: restore the committed original color."""
         try:
             if self._original_color is None:
                 return
-            self._set_base_color(self._original_color)
+            self._targets[self._active_target] = QColor(self._original_color)
             self._rebuild_sphere()
             self._sync_sliders_from_state()
             self._update_preview()
@@ -1600,7 +1642,7 @@ class SphereDocker(DockWidget):
         """Right swatch: commit the active color as the new original."""
         try:
             shown = self._targets.get(self._active_target, self._targets["base"])
-            self._original_color = QColor(shown)
+            self._original_color = shown
             self._update_preview()
         except Exception as exc:  # pragma: no cover - UI only
             LOG.exception("_commit_current failed")
@@ -1736,6 +1778,9 @@ class SphereDocker(DockWidget):
         maths reports for zero chroma.
         """
         color = self._targets[key]
+        rgb, exact = self._lch_exact.get(key, (None, None))
+        if rgb == color.rgb():
+            return exact
         h, c, L = _rgb_to_lch((color.red(), color.green(), color.blue()))
         memory = getattr(self, "_lch_hue_memory", None)
         if memory is None:
@@ -1759,8 +1804,14 @@ class SphereDocker(DockWidget):
         nl = cl
         if L is not None and self._active_target == "base":
             nl = max(0.0, min(1.0, float(L)))
-        self._targets[self._active_target] = QColor(*_lch_to_rgb(nh, nc, nl))
+        color = QColor(*_lch_to_rgb(nh, nc, nl))
+        self._targets[self._active_target] = color
         self._lch_hue_memory[self._active_target] = nh
+        # Keep what the sliders were set to, for as long as the target holds
+        # the colour it made. Read back from the 8-bit colour instead, black,
+        # white and grey have no hue or saturation left: dragging Value to an
+        # end and back turned the colour grey.
+        self._lch_exact[self._active_target] = (color.rgb(), (nh, nc, nl))
 
     def _set_active_hsv(self, h=None, s=None, v=None) -> None:
         """Update the active target's HSV components, leaving the rest intact.
@@ -1811,6 +1862,7 @@ class SphereDocker(DockWidget):
             self._active = False
             self.setFixedSize(self.BOX, self.BOX)
             _set_tooltip(self, SphereDocker.TARGET_LABELS.get(key, key))
+            self._name_state()
             # Clicking the colour selects its target.
             self.setCursor(Qt.PointingHandCursor)
             self.setFocusPolicy(Qt.StrongFocus)
@@ -1823,14 +1875,30 @@ class SphereDocker(DockWidget):
         def set_active(self, active: bool) -> None:
             if active != self._active:
                 self._active = active
+                self._name_state()
                 self.update()
 
-        def mousePressEvent(self, event):
-            """Select this target."""
+        def _name_state(self) -> None:
+            """What a screen reader says: the target, and if it is selected."""
+            name = SphereDocker.TARGET_CAPTIONS.get(self.key, self.key)
+            self.setAccessibleName(name + (", selected" if self._active else ""))
+
+        def _choose(self) -> None:
             cb = getattr(self, "on_click", None)
             if cb is not None:
                 cb(self.key)
+
+        def mousePressEvent(self, event):
+            """Select this target."""
+            self._choose()
             event.accept()
+
+        def keyPressEvent(self, event):
+            if event.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+                self._choose()
+                event.accept()
+            else:
+                super().keyPressEvent(event)
 
         def paintEvent(self, _event):
             p = QPainter(self)
@@ -1885,7 +1953,9 @@ class SphereDocker(DockWidget):
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.NoFrame)
-        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        # Below the width the controls need, scroll sideways too: the values,
+        # Redo and the eyedropper were cut off with no way to reach them.
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self._scroll.setStyleSheet(
             "QScrollArea { background-color: %s; border: none; }"
@@ -1894,7 +1964,13 @@ class SphereDocker(DockWidget):
             "QScrollBar::handle:vertical { background: %s; border-radius: 4px; "
             "min-height: 24px; }"
             "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical "
-            "{ height: 0px; }" % (PANEL_BG.name(), PANEL_BORDER.name()))
+            "{ height: 0px; }"
+            "QScrollBar:horizontal { background: transparent; height: 8px; margin: 0; }"
+            "QScrollBar::handle:horizontal { background: %s; border-radius: 4px; "
+            "min-width: 24px; }"
+            "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal "
+            "{ width: 0px; }"
+            % (PANEL_BG.name(), PANEL_BORDER.name(), PANEL_BORDER.name()))
         outer.addWidget(self._scroll)
 
         content = QWidget()
@@ -1921,6 +1997,7 @@ class SphereDocker(DockWidget):
         gear = ToolButton(Accent.NEUTRAL, glyph="gear", size=HEADER_BTN)
         gear.glyph_scale = 1.6      # the gear read too small in its button
         _set_tooltip(gear, "Settings: light direction, render quality, reset")
+        gear.setAccessibleName("Settings")
         gear.clicked.connect(self._toggle_settings)
         self._gear_btn = gear
         gear.installEventFilter(self)       # sees its presses (popup close)
@@ -1931,7 +2008,7 @@ class SphereDocker(DockWidget):
         self._sw_prev.setMinimumSize(64, HEADER_BTN)
         self._sw_prev.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self._sw_prev.setCursor(Qt.PointingHandCursor)
-        _set_tooltip(self._sw_prev, "Previous color - click to step back")
+        _set_tooltip(self._sw_prev, "Previous colour - click to step back")
         self._sw_prev.setStyleSheet(
             "QFrame { background-color: #3b414a; border-radius: 5px; }")
         self._sw_prev.mousePressEvent = self._on_prev_swatch_pressed
@@ -1943,7 +2020,7 @@ class SphereDocker(DockWidget):
         self._sw_current.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self._sw_current.setStyleSheet(
             "QFrame { background-color: #3b414a; border-radius: 5px; }")
-        _set_tooltip(self._sw_current, "Active color")
+        _set_tooltip(self._sw_current, "Active colour")
         self._sw_current.mousePressEvent = self._on_current_swatch_pressed
         header.addWidget(self._sw_current, 0, 2)
         # Say what the two blocks are: the colour before (click to step back)
@@ -1975,11 +2052,6 @@ class SphereDocker(DockWidget):
         edit.setCursor(Qt.PointingHandCursor)
         edit.setFocusPolicy(Qt.NoFocus)
         edit.setFlat(True)
-        edit.setStyleSheet(
-            "QPushButton { color: #9aa3b4; font-size: 9px; "
-            "background: transparent; border: none; padding: 0px; }"
-            "QPushButton:hover { color: #ccd5e2; }")
-        _set_tooltip(edit, "Allow typing new hex colors")
         edit.clicked.connect(self._toggle_hex_lock)
         self._hex_lock_btn = edit
         self._hex_current.setFixedWidth(56)
@@ -1999,7 +2071,8 @@ class SphereDocker(DockWidget):
         # user can click any pixel on the canvas. Checkable: lit while the
         # sampler tool is active, cleared when the previous tool returns.
         pick = ToolButton(Accent.CYAN, glyph="eyedropper", size=HEADER_BTN)
-        _set_tooltip(pick, "Eyedropper: click a color on the canvas to sample it")
+        _set_tooltip(pick, "Eyedropper: click a colour on the canvas to sample it")
+        pick.setAccessibleName("Eyedropper")
         pick.clicked.connect(self._on_eyedropper_tool)
         self._eyedropper_btn = pick
         header.addWidget(pick, 0, 3)
@@ -2125,6 +2198,8 @@ class SphereDocker(DockWidget):
         self._undo_btn.glyph_scale = self._redo_btn.glyph_scale = 1.35
         _set_tooltip(self._undo_btn, "Undo the last change to Shade / Base / Light")
         _set_tooltip(self._redo_btn, "Redo")
+        self._undo_btn.setAccessibleName("Undo")
+        self._redo_btn.setAccessibleName("Redo")
         self._undo_btn.clicked.connect(self._undo_targets)
         self._redo_btn.clicked.connect(self._redo_targets)
         def _arrow_cell(btn, text):
@@ -2134,7 +2209,7 @@ class SphereDocker(DockWidget):
             cell.setFixedWidth(col_w)
             cv = QVBoxLayout(cell)
             cv.setContentsMargins(0, 0, 0, 0)
-            cv.setSpacing(1)
+            cv.setSpacing(4)        # as under the target dots: one caption line
             cv.addWidget(btn, alignment=Qt.AlignCenter)
             cap = QLabel(text)
             cap.setAlignment(Qt.AlignCenter)
@@ -2298,6 +2373,9 @@ class SphereDocker(DockWidget):
         # Restore the user's saved setup before the first paint, so the sphere never
         # flashes at the defaults on the way to the saved state.
         self._load_settings()
+        # Style the hex edit label now: with no saved settings it stayed thin
+        # until the first change.
+        self._set_hex_locked(self._hex_locked)
 
         self._sync_target_buttons()
         self._sync_sliders_from_state()
@@ -2318,6 +2396,16 @@ class SphereDocker(DockWidget):
         # the widget tree rather than per-control so that sliders added later --
         # in the main panel or inside the settings popup -- pick it up for free.
         # The settings popup is parented to the main widget, so it is in range.
+        # Show where the keyboard is (the Settings popup has its own ring).
+        self._focus_ring = FocusRing(main)
+        self._focus_ring.watch(*[
+            w for w in content.findChildren(QWidget)
+            if isinstance(w, (QAbstractButton, ColorSlider, SphereDocker.TargetDot))
+            or w is self.advanced._header or w is self._sphere])
+        self._sphere.setAccessibleName("Shaded sphere")
+        for which, label in (("Previous", self._hex_prev), ("Active", self._hex_current)):
+            label.setAccessibleName(which + " colour hex")
+
         for slider in self.findChildren(ColorSlider):
             slider.beganDrag.connect(self._on_slider_drag_begin)
             slider.endedDrag.connect(self._on_slider_drag_end)
@@ -2553,7 +2641,7 @@ class SphereDocker(DockWidget):
             # zero loses hue, and that is recovered from hue/saturation memory
             # in _on_color_changed. The engine math is untouched.
             self.color_row.setEnabled(True)
-            _set_tooltip(self.color_row, "Overall brightness of the base color")
+            _set_tooltip(self.color_row, "Overall brightness of the base colour")
             # Dependent interlocks (Q11): Rim Tint means nothing at Rim 0, so
             # it greys out -- the stored value is kept and returns when Rim
             # rises again. Gated on the engine's effective value, not the
@@ -2581,7 +2669,7 @@ class SphereDocker(DockWidget):
         try:
             self.rim_mix_row.setEnabled(rim_live)
             if rim_live:
-                _set_tooltip(self.rim_mix_row, "Rim tint: key color to sky color")
+                _set_tooltip(self.rim_mix_row, "Rim tint: key colour to sky colour")
             else:
                 _set_tooltip(self.rim_mix_row,
                              "Rim Tint needs Rim Strength above 0: raise Rim "
@@ -2631,6 +2719,11 @@ class SphereDocker(DockWidget):
     def _hist_state(self):
         return tuple(self._targets[k].name() for k in ("shadow", "base", "light"))
 
+    def _hist_entry(self, state):
+        """A state as kept for undo: with the colour space its numbers are in,
+        since the active layer's space can change in between."""
+        return state, getattr(self, "_space_profile", None)
+
     def _hist_note(self) -> None:
         """Called on every target change (via _update_preview)."""
         if getattr(self, "_hist_timer", None) is None or self._hist_restoring:
@@ -2646,13 +2739,18 @@ class SphereDocker(DockWidget):
         self._hist_timer.stop()
         now = self._hist_state()
         if self._hist_last is not None and now != self._hist_last:
-            self._hist_undo.append(self._hist_last)
+            self._hist_undo.append(self._hist_entry(self._hist_last))
             del self._hist_undo[:-self.HISTORY_LIMIT]
             self._hist_redo.clear()
         self._hist_last = now
         self._sync_history_buttons()
 
-    def _hist_apply(self, state) -> None:
+    def _hist_apply(self, entry) -> None:
+        state, profile = entry
+        now = getattr(self, "_space_profile", None)
+        if profile and now and profile != now:
+            state = tuple(self._convert_qcolor(QColor(name), profile, now).name()
+                          for name in state)
         self._hist_restoring = True
         try:
             for key, name in zip(("shadow", "base", "light"), state):
@@ -2674,7 +2772,7 @@ class SphereDocker(DockWidget):
                 self._hist_commit()             # a change still settling counts
             if not self._hist_undo:
                 return
-            self._hist_redo.append(self._hist_state())
+            self._hist_redo.append(self._hist_entry(self._hist_state()))
             self._hist_apply(self._hist_undo.pop())
             self._ui_sound("undo")
         except Exception:  # pragma: no cover - UI only
@@ -2686,7 +2784,7 @@ class SphereDocker(DockWidget):
                 self._hist_commit()
             if not self._hist_redo:
                 return
-            self._hist_undo.append(self._hist_state())
+            self._hist_undo.append(self._hist_entry(self._hist_state()))
             self._hist_apply(self._hist_redo.pop())
             self._ui_sound("redo")
         except Exception:  # pragma: no cover - UI only
@@ -2977,7 +3075,7 @@ class SphereDocker(DockWidget):
                 self._tint_caption(self._cap_now, self._to_display(shown))
             _set_tooltip(
                 self._sw_current,
-                "Active color %s - click to make this the new original" % shown.name())
+                "Active colour %s - click to make this the new original" % shown.name())
             if getattr(self, "_hex_current", None) is not None:
                 # The hex box shows the selected target: it is what typing
                 # into it changes.
@@ -2993,7 +3091,7 @@ class SphereDocker(DockWidget):
                     self._tint_caption(self._cap_prev, self._to_display(orig))
                 _set_tooltip(
                     self._sw_prev,
-                    "Original color %s - click to revert" % orig.name())
+                    "Original colour %s - click to revert" % orig.name())
                 if getattr(self, "_hex_prev", None) is not None:
                     self._hex_prev.setText(orig.name())
             else:
@@ -3002,7 +3100,7 @@ class SphereDocker(DockWidget):
                     "border: 1px dashed rgba(255,255,255,50); }")
                 if getattr(self, "_cap_prev", None) is not None:
                     self._tint_caption(self._cap_prev, None)
-                _set_tooltip(self._sw_prev, "No original color yet")
+                _set_tooltip(self._sw_prev, "No original colour yet")
                 if getattr(self, "_hex_prev", None) is not None:
                     self._hex_prev.setText("--")
         except Exception as exc:  # pragma: no cover - cosmetic only
@@ -3021,7 +3119,7 @@ class SphereDocker(DockWidget):
             "QLineEdit:read-only { color: #9aa3b4; }"
             "QLineEdit:!read-only { color: #e7eaf2; }")
         label.setProperty("hex_which", which)
-        _set_tooltip(label, "Click to copy the hex color")
+        _set_tooltip(label, "Click to copy the hex colour")
         label.mousePressEvent = lambda event: self._on_hex_pressed(which, event)
         label.returnPressed.connect(lambda: self._commit_hex(which))
         label.editingFinished.connect(self._update_preview)
@@ -3140,18 +3238,18 @@ class SphereDocker(DockWidget):
                     "background: transparent; border: none; padding: 0px; }"
                     "QPushButton:hover { color: #ccd5e2; }")
                 _set_tooltip(
-                    btn, "Stop editing hex colors"
-                    if not self._hex_locked else "Allow typing new hex colors")
+                    btn, "Stop editing hex colours"
+                    if not self._hex_locked else "Allow typing new hex colours")
             prev = getattr(self, "_hex_prev", None)
             if prev is not None:
                 prev.setReadOnly(True)
-                _set_tooltip(prev, "Click to copy the hex color")
+                _set_tooltip(prev, "Click to copy the hex colour")
             cur = getattr(self, "_hex_current", None)
             if cur is not None:
                 cur.setReadOnly(self._hex_locked)
                 _set_tooltip(
-                    cur, "Type a hex color, Enter commits"
-                    if not self._hex_locked else "Click to copy the hex color")
+                    cur, "Type a hex colour, Enter commits"
+                    if not self._hex_locked else "Click to copy the hex colour")
         except Exception:  # pragma: no cover - UI only
             LOG.exception("_set_hex_locked failed")
 
@@ -3332,6 +3430,7 @@ class SphereDocker(DockWidget):
             # Highlight size drives the same shininess as the Advanced
             # "Specular" row. The row is synced to match, so the two controls
             # never disagree about the engine value they both own.
+            # (Sent only when that slider itself moved.)
             if "highlight_size" in state:
                 self.processor.set_shininess(
                     self._size_to_shininess(int(state["highlight_size"])))
@@ -3384,9 +3483,9 @@ class SphereDocker(DockWidget):
             "show_hex": bool(getattr(self, "_show_hex", True)),
             "hex_locked": bool(getattr(self, "_hex_locked", True)),
             "diffuse": self._knee_to_level(eng.spec_knee),
-            "contrast": int(eng.contrast * 100.0),
-            "intensity": int(eng.light_intensity * 100.0),
-            "ambient": int(eng.ambient * 100.0),
+            "contrast": int(round(eng.contrast * 100.0)),
+            "intensity": int(round(eng.light_intensity * 100.0)),
+            "ambient": int(round(eng.ambient * 100.0)),
             # Two decimals: as an int, the 8.9 default came back as 8.
             "specular": round(float(eng.shininess), 2),
             "spec_max": int(round(float(getattr(eng, "spec_max", 0.24)) * 100.0)),
@@ -3394,8 +3493,8 @@ class SphereDocker(DockWidget):
             "rim_mix": int(round(float(getattr(eng, "rim_sky_mix", 0.60)) * 100.0)),
             "sky": int(round(float(getattr(eng, "sky_bounce", 0.05)) * 100.0)),
             "ground": int(round(float(getattr(eng, "ground_bounce", 0.02)) * 100.0)),
-            "glow": int(eng.glow_intensity * 100.0),
-            "tone": int(eng.saturation * 100.0),
+            "glow": int(round(eng.glow_intensity * 100.0)),
+            "tone": int(round(eng.saturation * 100.0)),
             "mixer": str(eng.mixer_mode),
             "light_type": str(eng.light_type),
             "base_level": int(self.color_row.value()),
@@ -3497,7 +3596,10 @@ class SphereDocker(DockWidget):
                 # Contrast defaults to 100 -- the middle of the 0-200 slider,
                 # which is also the engine's no-op (1.0 = identity in the tone
                 # curve). Below or above that, tone mapping reshapes the falloff.
-                self.processor.set_contrast(num("contrast", 100, 0, 200) / 100.0)
+                contrast = num("contrast", 100, 0, 200)
+                if saved_version < 7:
+                    contrast = convert_old_contrast(contrast)
+                self.processor.set_contrast(contrast / 100.0)
                 self.processor.set_light_intensity(
                     num("intensity", 100, 0, 200) / 100.0)
                 self.processor.set_ambient(num("ambient", 5, 0, 100) / 100.0)
@@ -3531,13 +3633,14 @@ class SphereDocker(DockWidget):
                     self.processor.set_sky_bounce(num("sky", 2, 0, 10) / 100.0)
                     self.processor.set_ground_bounce(num("ground", 1, 0, 5) / 100.0)
                 self.processor.set_mixer_mode(str(s.value("mixer", "Blended")))
+                self.mixer_row.set_mode(eng.mixer_mode)
                 self.processor.set_light_type(str(s.value("light_type", "Sun")))
                 self.light_type_row.set_mode(str(s.value("light_type", "Sun")))
-                # Targets were restored as raw RGB above; anchor the relative
-                # scaler at 100 so applying the saved level matches the old
-                # absolute behavior (base x saved/100) on a fresh startup.
-                self._base_level_last = 100
-                self.color_row.set_value(int(num("base_level", 100, 0, 100)))
+                # The saved base already has its level applied, so that level
+                # is the anchor. Anchored at 100, the first step after a
+                # restart (70 -> 69) scaled the base by 0.69.
+                self._base_level_last = int(num("base_level", 100, 0, 100))
+                self.color_row.set_value(self._base_level_last)
 
                 # v6: values still at an old default move to the current one,
                 # for files saved before 2.7.0 only (see V27_KEYS).
@@ -3557,13 +3660,13 @@ class SphereDocker(DockWidget):
                 # are set, and each of those emissions would otherwise apply a
                 # half-updated mix of new and still-default values to the engine.
                 self.diffuse_row.set_value(self._knee_to_level(eng.spec_knee))
-                self.contrast_row.set_value(int(eng.contrast * 100.0))
-                self.intensity_row.set_value(int(eng.light_intensity * 100.0))
-                self.power_row.set_value(int(eng.light_intensity * 100.0))
-                self.ambient_row.set_value(int(eng.ambient * 100.0))
+                self.contrast_row.set_value(int(round(eng.contrast * 100.0)))
+                self.intensity_row.set_value(int(round(eng.light_intensity * 100.0)))
+                self.power_row.set_value(int(round(eng.light_intensity * 100.0)))
+                self.ambient_row.set_value(int(round(eng.ambient * 100.0)))
                 self.specular_row.set_value(int(eng.shininess))
-                self.glow_row.set_value(int(eng.glow_intensity * 100.0))
-                self.tone_row.set_value(int(eng.saturation * 100.0))
+                self.glow_row.set_value(int(round(eng.glow_intensity * 100.0)))
+                self.tone_row.set_value(int(round(eng.saturation * 100.0)))
                 self.rim_row.set_value(int(round(eng.rim_light * 100.0)))
                 self.rim_mix_row.set_value(int(round(eng.rim_sky_mix * 100.0)))
                 self.sky_row.set_value(int(round(eng.sky_bounce * 100.0)))
@@ -3654,7 +3757,7 @@ class SphereDocker(DockWidget):
         """Restore targets and lighting to their defaults."""
         try:
             self._ui_sound("reset")
-            self._original_color = QColor(self.DEFAULT_TARGETS["base"])
+            self._originals = {k: QColor(c) for k, c in self.DEFAULT_TARGETS.items()}
             self._chosen_color = None
             # Base comes from the defaults; light and shadow are harmonized
             # from it below, so the reset trio always reads as one scheme.
@@ -3745,6 +3848,7 @@ class SphereDocker(DockWidget):
             # Harmonize light/shadow from the base (same path as a canvas
             # pick), then sync and persist the coherent trio.
             self._distribute_from(QColor(self._targets["base"]))
+            self._start_originals()
             self._sync_target_buttons()
             self._sync_sliders_from_state()
             # Rebuilds and persists, since a reset is a change that must stick.
@@ -3802,7 +3906,7 @@ class SphereDocker(DockWidget):
         # _PRESETS table. Connecting them again here used to be the only thing
         # wiring them up, and left two dead references to handlers that no
         # longer exist.
-        # (The "Use base color as brush" button lives in the gear popup now,
+        # (The "Use base colour as brush" button lives in the gear popup now,
         # wired where the panel is constructed.)
 
     # ------------------------------------------------------------------
@@ -3917,7 +4021,10 @@ class SphereDocker(DockWidget):
         self._slider_dragging = True
         # Suspend the blur pass while dragging: it costs more than the
         # shading itself at these sizes and returns on release.
-        self._smooth_saved = self.processor.engine.smooth
+        # (During a Krita colour change it is suspended already: take the value
+        # saved then, or the blur would stay off for good.)
+        saved = getattr(self, "_ext_smooth_saved", None)
+        self._smooth_saved = self.processor.engine.smooth if saved is None else saved
         self.processor.set_smooth(0.0)
 
     def _on_slider_drag_end(self) -> None:
@@ -4278,6 +4385,10 @@ class SphereDocker(DockWidget):
                 else:
                     # Anchored at black with no memory: nothing to recover.
                     scale = value / 100.0
+                if peak > 0.0:
+                    # Stop at the brightest version of this hue. A colour
+                    # picked while the level was low clipped towards white.
+                    scale = min(scale, max(1.0, 1.0 / peak))
                 self._set_base_color(QColor.fromRgbF(
                     self._clamp01(base.redF() * scale),
                     self._clamp01(base.greenF() * scale),
@@ -4937,6 +5048,8 @@ class SphereDocker(DockWidget):
         old = getattr(self, "_space_profile", None)
         if not new or new == old:
             return False
+        if self._hist_timer.isActive():
+            self._hist_commit()         # a change still settling: old numbers
         # Re-express each target from where it came from, never from the
         # previous conversion: 8-bit numbers drift when converted back and
         # forth (sRGB #00a893 -> P3 #4ba593 -> sRGB #05a892, red near zero is
@@ -4957,11 +5070,14 @@ class SphereDocker(DockWidget):
                                              origin_profile, new)
             self._targets[key] = converted
             memo[key] = (origin_profile, origin_rgb, converted.rgb())
-        for name in ("_original_color", "_chosen_color"):
-            color = getattr(self, name, None)
-            if color is not None:
-                setattr(self, name, self._convert_qcolor(color, old, new))
+        for key, color in self._originals.items():
+            self._originals[key] = self._convert_qcolor(color, old, new)
+        color = getattr(self, "_chosen_color", None)
+        if color is not None:
+            self._chosen_color = self._convert_qcolor(color, old, new)
+        self._convert_recent(old, new)
         self._space_profile = new
+        self._hist_last = self._hist_state()    # new numbers, not a new change
         LOG.info("SPACE %s -> %s", old, new)
         self._sampler_baseline = self._current_krita_rgb()
         self._sync_sliders_from_state()
@@ -4972,6 +5088,23 @@ class SphereDocker(DockWidget):
         self._rebuild_timer.start(0)
         self._mark_settings_dirty()
         return True
+
+    def _convert_recent(self, old, new) -> None:
+        """Recent picks in the new space's numbers; each remembers the numbers
+        it was picked with, so switching back and forth doesn't drift."""
+        recent = getattr(self, "_recent", None)
+        if recent is None:
+            return
+        was = getattr(self, "_recent_origin", {})
+        origin, out = {}, []
+        for color in recent.colors():
+            profile, name = was.get(color.name(), (old, color.name()))
+            now = self._convert_qcolor(QColor(name), profile, new) \
+                if profile != new else QColor(name)
+            origin[now.name()] = (profile, name)
+            out.append(("*" if recent.is_pinned(color) else "") + now.name())
+        self._recent_origin = origin
+        recent.set_colors(out)
 
     @staticmethod
     def _to_document_space(managed, profile):
@@ -5055,7 +5188,8 @@ class SphereDocker(DockWidget):
             return
         self._external_preview = True
         try:
-            self._ext_smooth_saved = self.processor.engine.smooth
+            self._ext_smooth_saved = self._smooth_saved if self._slider_dragging \
+                else self.processor.engine.smooth
             self.processor.set_smooth(0.0)
             # The engine log is a rolling average; without this the preview
             # lines would keep reprinting the full-quality smooth/geometry
@@ -5394,6 +5528,9 @@ class SphereDocker(DockWidget):
         if pool is not None:
             self._full_pool = None
             self._cancel_full_render()
+            # Nothing collects it any more: left set, a reopened panel waited
+            # for it for ever and never rendered at full quality again.
+            self._full_running = None
             try:
                 pool.shutdown(wait=False)
             except Exception:  # pragma: no cover
@@ -5601,8 +5738,11 @@ class SphereDocker(DockWidget):
 
     @staticmethod
     def _set_swatch_color(swatch, color: QColor) -> None:
+        # The border takes up the same pixel as the Before block's, so the two
+        # captions sit at the same height.
         swatch.setStyleSheet(
-            "QFrame { background-color: %s; border-radius: 5px; }" % color.name())
+            "QFrame { background-color: %s; border-radius: 5px; "
+            "border: 1px solid %s; }" % (color.name(), color.name()))
 
     def _on_eyedropper_tool(self) -> None:
         """Activate Krita's Color Sampler tool for a real canvas eyedropper.
@@ -5732,6 +5872,13 @@ class SphereDocker(DockWidget):
                 return
             from krita import Krita
             app = Krita.instance()
+            tool = self._active_tool_name(app)
+            if tool and tool != self.SAMPLER_TOOL:
+                # Another tool was chosen since: keep it, and forget the
+                # eyedropper instead of pulling the old tool back.
+                self._sampler_prev_tool = None
+                btn.setChecked(False)
+                return
             for a in app.actions():
                 if a.objectName() == name:
                     a.trigger()

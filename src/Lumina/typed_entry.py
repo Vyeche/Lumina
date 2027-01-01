@@ -95,7 +95,9 @@ def parse_typed_entry(text, lo: int, hi: int,
     if not math.isfinite(value):
         return TypedParseResult(None, False, is_percent, False)
 
-    if is_percent:
+    # A percent row shows its own value with the sign ("112%" on a 0-200 row),
+    # so "110%" typed there means 110. Elsewhere "%" is a share of the range.
+    if is_percent and unit != PERCENT:
         value = lo + (hi - lo) * (value / 100.0)
 
     clamped = max(lo, min(hi, value))

@@ -153,7 +153,7 @@ half-typed text.
 | **Hue** | 0–359 | Perceptual hue (OKLCH degrees) of the **selected target**, like the reference lighting app's: equal steps look equally different. Fixed full-strength rainbow track: each hue at its most vivid color, like Krita's hue strip. |
 | **Saturation** | 0–100 | Vividness of the selected target: 100 is the most vivid color the gamut holds at that hue and lightness. The track re-renders as grey → full color at the current hue. |
 | **Value** | 0–100 | Perceived lightness (how light or dark) of the **base** target only; hidden for shadow and light, which are derived from the base. |
-| **Contrast** | 0–200, default 100 (middle) | Tonal separation around the midtone. Above 100 deepens it, below 100 softens it; pure black and white are always preserved. It does **not** change a color. |
+| **Contrast** | 0–200, default 100 (middle) | Tonal separation around the midtone. Above 100 deepens it, below 100 softens it; pure black and white are always preserved. It does **not** change a color. (Up to 2.11.0 it ran the other way; saved settings are converted, so your look stays the same.) |
 | **Intensity** (primary) | 0–200, default 100 | Scene light level: scales Sun, Point, Spot and Area together. Mirrors the Advanced **Intensity** row — one value, two handles. |
 
 ### Recent picks
@@ -223,6 +223,7 @@ When the base is selected, the derivation is:
 - **Light** — a fixed step **lighter** than the base, with its hue swung toward a
   **warm key light** (about 37°, a peach-orange): blues turn magenta-lilac, greens
   turn cream, reds turn peach.
+  Teals, opposite the key, keep their own hue and blend smoothly into both sides.
 - **Shadow** — a fixed step **darker** than the base, leaning toward a **cool
   ambient** (about 260°): greens go teal, magentas go violet. Reds, oranges and
   yellows keep **warm shadows**, and blues are already there.
@@ -325,10 +326,10 @@ in your browser, if you'd like to help keep it going.
 | **Light height** | Raises and lowers the light, 0–90° (default 41°). |
 | **Highlight size** | Highlight size on the sphere, 0–100 (default 99, the broad sheen the reference lighting app shows). Up means a bigger, softer highlight. Drives the same sharpness as the Advanced **Specular** row, so the two stay in sync. |
 | **Quality** | Render grid size. *Low* is smoothest while dragging, *High* is finest. |
-| **Show color cursor** | Show or hide the lemon sampler that rests under the pointer on the sphere. It marks the exact pixel being read and previews that color; it does not magnify. With it off the normal pointer stays. |
+| **Show colour cursor** | Show or hide the lemon sampler that rests under the pointer on the sphere. It marks the exact pixel being read and previews that color; it does not magnify. With it off the normal pointer stays. |
 | **Sticky distance** | How far past the sphere's edge picking keeps hold, 0–100 px (default 40). |
 | **Compact panel** | Hides the captions (presets, lamps, targets, Before / Now) and Recent picks; the icons and their tooltips stay. |
-| **Use base color as brush** | Sends the **base color** to Krita's foreground. Use it after editing with the sliders, since slider edits do not touch the brush. |
+| **Use base colour as brush** | Sends the **base color** to Krita's foreground. Use it after editing with the sliders, since slider edits do not touch the brush. |
 | **Reset all** | Restores every color and lighting value to its default, and saves that reset. |
 | **Save settings** | Writes your current setup to disk. Changes already save as you make them, so this is a checkpoint — it confirms the write rather than being the only chance to keep your work. |
 | **Sound effects** | Soft sounds, with a ripple, when you click the panel's controls. |
