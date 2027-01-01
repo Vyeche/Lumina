@@ -221,7 +221,8 @@ class CheckBox(QCheckBox):
         p.setPen(QColor("#9aa3b4"))
         p.drawText(QRectF(self.BOX + self.GAP, 0,
                           max(0, self.width() - self.BOX - self.GAP), self.height()),
-                   Qt.AlignVCenter | Qt.AlignLeft, self.text())
+                   # Krita adds a shortcut letter ("&Log") in its dialogs.
+                   Qt.AlignVCenter | Qt.AlignLeft | Qt.TextShowMnemonic, self.text())
         p.end()
 
 
@@ -1466,6 +1467,13 @@ class SettingsPanel(QWidget):
             "QPushButton:hover { background-color: #464d57; }"
             "QPushButton:pressed { background-color: #2e333a; }")
         root.addWidget(self.apply_btn)
+
+        # Opens the Logs window (logs_dialog.py); the docker connects it.
+        self.logs_btn = QPushButton("Logs...")
+        self.logs_btn.setCursor(Qt.PointingHandCursor)
+        set_tooltip(self.logs_btn, "What Lumina writes down, and where to find it")
+        self.logs_btn.setStyleSheet(self.apply_btn.styleSheet())
+        root.addWidget(self.logs_btn)
 
         reset = QPushButton("Reset all")
         reset.setCursor(Qt.PointingHandCursor)

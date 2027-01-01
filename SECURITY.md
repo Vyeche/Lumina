@@ -26,8 +26,8 @@ Please don't open a public issue, pull request or discussion for a
 vulnerability.
 
 **What to include:** your Lumina and Krita versions, your OS and install
-type (a Flatpak matters), the steps to reproduce, and any `lumina_log.txt`
-output.
+type (a Flatpak matters), the steps to reproduce, and the log (Settings →
+**Logs...** → **Copy for a GitHub issue**).
 
 ## How disclosure works
 

@@ -93,9 +93,12 @@ switched on and off](images/lumina_demo.gif)
 
 ## Installation
 
-**From a release:** download the `Lumina-*.zip` file, then in Krita go to
-**Tools → Scripts → Import Python Plugin from File** and select the zip —
-import it directly, no need to extract anything. Then restart Krita.
+**From a release:** download the `Lumina-*.zip` file from the
+[latest release](https://github.com/Vyeche/Lumina/releases/latest), then in Krita
+go to **Tools → Scripts → Import Python Plugin from File** and select the zip —
+import it directly, no need to extract anything. Answer **Yes** to **Enable
+plugins now?**, restart Krita, open or make a picture, and choose **Settings →
+Dockers → Lumina**.
 
 **From source** (the plugin runs inside the Krita flatpak). From the repository root:
 
@@ -179,7 +182,10 @@ who decided the design, the tuning constants, and every call about scope.
 Disclosing that seems better than shipping code whose provenance people might
 assume is different.
 
-**The plugin itself contains no AI and makes no network calls.** It is a Phong
+**The plugin itself contains no AI and makes no network calls.** Its error log
+stays on your computer, without folder paths or picture names; the gear's
+**Logs...** shows where it is, what sharing it would show, and how to delete it.
+Notes on what you use are off until you switch them on there. It is a Phong
 shading model implemented directly. Nothing is generated at runtime, nothing is
 downloaded, nothing is sent anywhere.
 

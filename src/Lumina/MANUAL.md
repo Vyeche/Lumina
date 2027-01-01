@@ -11,7 +11,7 @@ to extract anything (manual extraction into the plugins folder also works).
 Then restart Krita.
 
 Enable it in Krita: **Settings → Configure Krita → Python Plugin Manager**, tick
-**Lumina**, then open it via **View → Dock Widgets → Lumina**.
+**Lumina**, restart Krita, then open it via **Settings → Dockers → Lumina**.
 
 ---
 
@@ -330,6 +330,7 @@ in your browser, if you'd like to help keep it going.
 | **Sticky distance** | How far past the sphere's edge picking keeps hold, 0–100 px (default 40). |
 | **Compact panel** | Hides the captions (presets, lamps, targets, Before / Now) and Recent picks; the icons and their tooltips stay. |
 | **Use base colour as brush** | Sends the **base color** to Krita's foreground. Use it after editing with the sliders, since slider edits do not touch the brush. |
+| **Logs...** | Shows what Lumina writes down and where. Errors are always noted, without folder paths or picture names. **Log what I use** (off) also notes the colours you pick, the controls you move and drawing times. **Open folder** opens the place, **See what you'd share** shows the exact text, **Copy for a GitHub issue** copies it, and **Delete my logs** removes them. Everything stays on this computer; nothing is sent. |
 | **Reset all** | Restores every color and lighting value to its default, and saves that reset. |
 | **Save settings** | Writes your current setup to disk. Changes already save as you make them, so this is a checkpoint — it confirms the write rather than being the only chance to keep your work. |
 | **Sound effects** | Soft sounds, with a ripple, when you click the panel's controls. |

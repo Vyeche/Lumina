@@ -23,12 +23,26 @@ switched on and off](../images/lumina_demo.gif)
 
 ## 1. Install
 
-**From a release:** download the `Lumina-*.zip` file, then in Krita go to
-**Tools → Scripts → Import Python Plugin from File** and select the zip —
-import it directly, no need to extract anything (manual extraction into the
-plugins folder also works). Restart Krita afterwards.
+You need Krita 5. Nothing else has to be installed.
 
-**From source:** Lumina runs inside the Krita flatpak. From the repository root:
+1. Download the **`Lumina-*.zip`** file (not "Source code") from the
+   [latest release](https://github.com/Vyeche/Lumina/releases/latest). Don't
+   unpack it.
+2. In Krita, open **Tools → Scripts → Import Python Plugin from File** and
+   choose the zip.
+3. Krita asks **Enable plugins now?** Click **Yes** (**No** is preselected).
+   Updating from an older Lumina, also answer **Yes** to overwriting it: your
+   settings are kept.
+4. Close Krita completely and start it again.
+
+Lumina is built and tested on Linux with the Krita flatpak. The same zip should
+import on Windows and macOS, but nobody has written down those steps yet. If you
+try it, please [tell us how it went](https://github.com/Vyeche/Lumina/issues/6).
+
+<details>
+<summary>Installing from the source code, or coming from LightingSphere</summary>
+
+**From source**, into the Krita flatpak. From the repository root:
 
 ```bash
 DEPLOY="$HOME/.var/app/org.kde.krita/data/krita/pykrita"
@@ -36,28 +50,52 @@ rsync -a --delete --exclude='__pycache__' --exclude='.pytest_cache' --exclude='l
 cp src/Lumina.desktop "$DEPLOY/"
 ```
 
-Restart Krita afterwards — it caches its plugin list at startup, so closing the
-window is not enough.
+Restart Krita afterwards. [KritaFlatpak.md](KritaFlatpak.md) is the full
+deployment reference.
 
-> Coming from a version that was called **LightingSphere**? Remove the old
-> package once, or Krita will list the plugin twice. Your saved settings carry
-> over automatically.
->
-> ```bash
-> rm -rf "$DEPLOY/LightingSphere" "$DEPLOY/LightingSphere.desktop"
-> ```
+**Coming from a version that was called LightingSphere?** Remove the old
+package once, or Krita will list the plugin twice. Your saved settings carry
+over automatically.
 
-[KritaFlatpak.md](KritaFlatpak.md) is the full deployment reference.
+```bash
+DEPLOY="$HOME/.var/app/org.kde.krita/data/krita/pykrita"
+rm -rf "$DEPLOY/LightingSphere" "$DEPLOY/LightingSphere.desktop"
+```
 
-## 2. Enable the plugin
+</details>
 
-**Settings → Configure Krita → Python Plugin Manager**, tick **Lumina**, then
-restart Krita.
+## 2. Open the panel
 
-## 3. Open the panel
+1. **Open a picture, or make a new one.** Without one, Krita greys out its whole
+   list of dockers.
+2. Choose **Settings → Dockers → Lumina**.
+3. **Give it room.** Krita puts the panel at the bottom of the right-hand column,
+   where you may see only the top of it. Drag the line above Lumina's title
+   upwards, and the column's left edge outwards, until you see the whole sphere.
+   Closing a docker you don't use helps too.
 
-**Settings → Dockers → Lumina** (on some builds: **View → Dock Widgets →
-Lumina**).
+**Lumina isn't in the list?** Open **Settings → Configure Krita → Python Plugin
+Manager**, tick **Lumina**, and restart Krita once more.
+
+A small firefly called **Lumen** says hello. Lumen gives short tips the first
+time you use something and fades while you paint. Right-click Lumen for a tip, or
+to send the helper away; **Show helper** in Settings brings it back.
+
+## 3. Pick your first colour
+
+1. **Choose any colour in Krita**, for example in its colour selector. The sphere
+   takes it as its **Base** and works out a shade and a light to go with it.
+   (A black sphere means your brush is still black.)
+2. **Click the sphere** where you like the colour: the bright side for light, the
+   dark side for shadow.
+3. **Paint.** Your brush now has that colour, and it waits under **Recent picks**
+   for the next time.
+
+That is the whole idea: one object, lit, and you paint with the colours you see on
+it. The rest of this page shows what else the panel
+can do.
+
+## 4. Around the panel
 
 The panel is a single narrow column, built to sit on the right edge. Top to
 bottom:
@@ -71,7 +109,7 @@ bottom:
 | Hue / Saturation / Value | Edits whichever target is active. |
 | Contrast / Intensity | Light falloff and scene light level. |
 | Recent picks | The last colours you picked on the sphere — click to paint with one again, double-click to make it the selected target's, right-click to pin or remove. |
-| Presets | Six one-click looks, three per side of the sphere; click a lit one again to switch it off. |
+| Presets | Seven one-click looks beside the sphere; click a lit one again to switch it off. |
 | Advanced | The remaining lighting sliders and settings. |
 
 Every slider shows its value at the right end — click the value to type a
@@ -91,12 +129,12 @@ brush on their own.
 
 ![The panel at its defaults](../images/step1_panel.png)
 
-## 4. Pick your three colours
+## 5. Pick your three colours
 
 Click a target's colour dot or its name to make it active, then move **Hue**,
 **Saturation** and **Value**. The sphere re-renders live.
 
-**Value** applies to the base target only — shadow and light are derived from it,
+**Value** applies to the base target only, and is hidden for the other two — shadow and light are derived from it,
 so the three stay a coherent set rather than three unrelated colours.
 
 Here the base has been pushed to a cool blue, and the light and shadow followed
@@ -104,7 +142,7 @@ it:
 
 ![The base target moved to a cool blue](../images/step2_edited.png)
 
-## 5. Read the form, and change the lamp
+## 6. Read the form, and change the lamp
 
 Hover the sphere and the line under it names the **form zone** under the
 lemon: *Highlight*, *Light*, *Halftone*, *Terminator*, *Core shadow* or
@@ -129,7 +167,7 @@ and reflected light after, the highlight last.
 
 ![The lemon reading each zone off the sphere, then a ball painted zone by zone in those colours](../images/lumina_paint_zones.gif)
 
-## 6. Try the presets
+## 7. Try the presets
 
 Seven presets ship with the plugin: **Artistic**, **Real**, **Nocturne**,
 **Gloss**, **Matte**, **Neon** and **Candle**. Candle adds warm amber highlights
@@ -146,7 +184,7 @@ lit preset again to switch it off: the lighting you had before comes back.
 | ![Nocturne](../images/Lumina_preset_nocturne.png) | ![Gloss](../images/Lumina_preset_gloss.png) | ![Neon](../images/Lumina_preset_neon.png) |
 | Low key, cool moonlight, deep shadow | Tight bright highlight, slick and punchy | Bright core with a strong coloured bloom |
 
-## 7. Sample from your own artwork
+## 8. Sample from your own artwork
 
 The **eyedropper** (the pipette glyph) activates Krita's own Color Sampler tool.
 Click any pixel and Lumina builds a whole lighting set around it — not just the
@@ -160,7 +198,7 @@ the sphere says where the new base came from):
 | You sample | Base | Light | Shadow |
 |---|---|---|---|
 | `#ff8a4e` sunset | `#ff8a4e` | `#ffded4` | `#bb571e` |
-| `#2c6b74` sea | `#2c6b74` | `#5aa584` | `#00354f` |
+| `#2c6b74` sea | `#2c6b74` | `#41a5a8` | `#00354f` |
 | `#efc994` sand | `#efc994` | `#ffffff` | `#bf8d41` |
 
 The palette strip painted along the bottom of the beach scene came from an
@@ -169,7 +207,7 @@ same distribution runs automatically whenever the brush colour changes in Krita
 — from the palette, a colour selector docker, or a script — with the base
 selected; with the shade or highlight selected, only that target is replaced.
 
-## 8. Sample the result into your brush
+## 9. Sample the result into your brush
 
 **Click and drag on the sphere.** Krita's foreground (brush) colour updates
 immediately, so you can paint with the value you just read, and the colour lands
@@ -184,7 +222,7 @@ colour across without a drag.
 > with. The one exception is deliberate: **Shift-click** makes the colour the
 > selected target's.
 
-## 9. Settings
+## 10. Settings
 
 The **gear** opens light direction, highlight size, render quality, **Sticky
 distance** (how far past the sphere's edge a pick keeps hold), the sampler,
@@ -199,3 +237,5 @@ Krita opens, so you never lose a lighting set to a crash or a forced quit.
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the shading maths works
 - [KritaFlatpak.md](KritaFlatpak.md) — deployment
 - [Troubleshooting](CommonIssues.md) — if something does not look right
+- [What's awkward?](https://github.com/Vyeche/Lumina/issues/10) — tell us what
+  slowed you down; short notes are perfect

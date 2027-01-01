@@ -370,6 +370,195 @@ def test_log_handler_never_holds_file_open():
     assert count == 1, count
 
 
+def _log_line(handler, text):
+    import logging as _logging
+    handler.emit(_logging.LogRecord("Lumina", _logging.INFO, __file__, 1,
+                                    text, None, None))
+
+
+def test_log_file_stays_small_and_keeps_the_newest_lines(tmp_path):
+    """The log used to grow for ever (28 MB after three months)."""
+    from Lumina import lumina_logging as _ll
+    path = tmp_path / "log.txt"
+    # An oversized log from an older version, with characters of several bytes.
+    path.write_text("".join(f"old {i} \u2665\n" for i in range(5000)),
+                    encoding="utf-8")
+    h = _ll.ReopenFileHandler(str(path), max_bytes=2000, keep_bytes=1000)
+    _log_line(h, "first new")
+    assert path.stat().st_size <= 1000
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert lines[-2:] == ["old 4999 \u2665", "first new"]
+    first = int(lines[0].split()[1])
+    assert lines[:-1] == [f"old {i} \u2665" for i in range(first, 5000)]
+    for i in range(500):
+        _log_line(h, f"new {i}")
+        assert path.stat().st_size <= 2000
+    assert path.read_text(encoding="utf-8").endswith("new 498\nnew 499\n")
+
+
+def test_log_that_cannot_be_trimmed_still_takes_new_lines(tmp_path, monkeypatch):
+    """A locked file must not cost a log line, or a big read on every line."""
+    import builtins
+    from Lumina import lumina_logging as _ll
+    path = tmp_path / "log.txt"
+    path.write_text("old\n" * 1000)
+    h = _ll.ReopenFileHandler(str(path), max_bytes=2000, keep_bytes=1000)
+    real, tries = open, []
+
+    def locked(file, mode="r", *args, **kwargs):
+        if mode == "wb":
+            tries.append(file)
+            raise PermissionError("locked")
+        return real(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", locked)
+    for i in range(20):
+        _log_line(h, f"new {i}")
+    monkeypatch.undo()
+    assert len(tries) == 1
+    assert path.read_text().endswith("new 18\nnew 19\n")
+
+
+@pytest.mark.parametrize("line, clean", [
+    ('  File "/home/ann/.var/app/krita/pykrita/Lumina/sphere_docker.py", line 9, in f',
+     '  File "sphere_docker.py", line 9, in f'),
+    ('  File "C:\\Users\\Ann Lee\\pykrita\\Lumina\\mascot.py", line 9',
+     '  File "mascot.py", line 9'),
+    ("No such file: '/home/ann/My Pictures/Secret Plan.kra'", "No such file: '<path>'"),
+    ("could not open /home/ann/My Pictures/Secret Plan.kra", "could not open <path>"),
+    ("open C:\\Users\\Ann Lee\\x y.txt: denied", "open <path>: denied"),
+    ("file:///home/ann/x.png and ~/notes", "<path>"),
+    ("reading Secret.kra failed", "reading <file> failed"),
+    ("tool=KritaShape/KisToolBrush 1/2 #aabbcc a / b", "tool=KritaShape/KisToolBrush 1/2 #aabbcc a / b"),
+    ("SPACE sRGB-elle-V2-srgbtrc.icc -> Display P3", "SPACE sRGB-elle-V2-srgbtrc.icc -> Display P3"),
+])
+def test_the_log_holds_no_paths_or_picture_names(line, clean):
+    from Lumina import lumina_logging as _ll
+    assert _ll.scrub(line) == clean
+
+
+@pytest.fixture
+def own_log(tmp_path, monkeypatch):
+    """Lumina's logger writing to a file of its own; its level is put back."""
+    from Lumina import lumina_logging as _ll
+    path = tmp_path / "lumina_log.txt"
+    monkeypatch.setattr(_ll, "_LOG_PATH", str(path))
+    level, handlers = _ll.LOG.level, _ll.LOG.handlers[:]
+    _ll.LOG.handlers[:] = []
+    _ll.get_logger()
+    yield _ll, path
+    _ll.LOG.handlers[:] = handlers
+    _ll.LOG.setLevel(level)
+
+
+def test_only_errors_are_logged_until_it_is_switched_on(own_log):
+    _ll, path = own_log
+    _ll.set_about("Lumina 9.9")
+    _ll.set_activity(False)
+    _ll.LOG.info("picked #aabbcc")
+    import logging as _logging
+    _logging.getLogger("Lumina.engine").debug("render 64x64")
+    assert not path.exists()
+    try:
+        raise ValueError("bad /home/ann/x.kra")
+    except ValueError:
+        _ll.LOG.exception("pick failed")
+    text = path.read_text()
+    assert text.startswith("Lumina 9.9\n") and "pick failed" in text
+    assert "ann" not in text and os.path.dirname(__file__) not in text
+    _ll.set_activity(True)
+    _ll.LOG.info("picked #aabbcc")
+    assert "picked #aabbcc" in path.read_text()
+    assert path.read_text().count("Lumina 9.9") == 1
+
+
+def test_sharing_cleans_an_older_log_and_leaves_activity_out(own_log):
+    _ll, path = own_log
+    assert _ll.share_text() == ""
+    path.write_text("2026-12-01 10:00:00,1 INFO Lumina: module=/home/ann/x.py\n"
+                    "2026-12-01 10:00:01,1 ERROR Lumina: failed\n"
+                    'Traceback:\n  File "/home/ann/mascot.py", line 1\n')
+    _ll.set_activity(False)
+    assert _ll.share_text() == ('2026-12-01 10:00:01,1 ERROR Lumina: failed\n'
+                                'Traceback:\n  File "mascot.py", line 1')
+    _ll.set_activity(True)
+    assert "INFO" in _ll.share_text() and "ann" not in _ll.share_text()
+    path.write_text("2026-12-01 10:00:01,1 ERROR Lumina: failed\n" * 20000)
+    assert 40_000 < len(_ll.share_text()) <= _ll.SHARE_CHARS
+    assert _ll.share_text().startswith("2026-12-01")
+
+
+@requires_qt
+def test_logs_window(own_log, monkeypatch):
+    _app_or_skip()
+    from PyQt5.QtWidgets import QApplication
+    from Lumina import logs_dialog as _ld
+    _ll, path = own_log
+    _ll.set_activity(False)
+    told = []
+    w = _ld.LogsDialog(lambda on: (told.append(on), _ll.set_activity(on)))
+    assert not w.activity_cb.isChecked()
+    w.activity_cb.setChecked(True)
+    assert told == [True]
+    w.copy_btn.click()
+    assert w.said.text() == _ld.NOTHING
+    _ll.LOG.error("it broke")
+    w.see_btn.click()
+    assert not w.text.isHidden() and "it broke" in w.text.toPlainText()
+    w.copy_btn.click()
+    assert QApplication.clipboard().text() == "```\n%s\n```\n" % w.text.toPlainText()
+    opened = []
+    monkeypatch.setattr(_ld.QDesktopServices, "openUrl", lambda u: opened.append(u) or True)
+    w.open_btn.click()
+    assert [u.toLocalFile() for u in opened] == [str(path.parent)]
+    w.delete_btn.click()
+    assert path.exists(), "one click must not delete anything"
+    w.delete_btn.click()
+    assert not path.exists() and w.text.toPlainText() == _ld.NOTHING
+    _ll.LOG.error("again")
+    assert path.exists()
+
+
+@requires_qt
+def test_a_tick_box_never_shows_the_shortcut_mark():
+    """Krita turns "Log what I use" into "&Log what I use" in a dialog."""
+    _app_or_skip()
+    from Lumina.color_controls import CheckBox
+
+    def right_edge(text):
+        """Where the label ends: fonts differ in where they underline."""
+        box = CheckBox(text)
+        box.resize(160, 20)
+        image = box.grab().toImage()
+        back = image.pixel(159, 0)
+        return max(x for x in range(20, 160) for y in range(20)
+                   if image.pixel(x, y) != back)
+    assert right_edge("&Log what") == right_edge("Log what")
+    assert right_edge("&&Log what") > right_edge("Log what")
+
+
+@requires_qt
+def test_the_log_switch_is_off_and_is_remembered(own_log):
+    _app_or_skip()
+    from Lumina import sphere_docker as _sd
+    _ll, _path = own_log
+    store = _sd._settings()
+    before = store.value(_ll.ACTIVITY_KEY)
+    try:
+        store.remove(_ll.ACTIVITY_KEY)
+        d = _sd.SphereDocker()
+        assert not _ll.activity()
+        d._set_log_activity(True)
+        _ll.set_activity(False)
+        _sd.SphereDocker()
+        assert _ll.activity()
+    finally:
+        store.remove(_ll.ACTIVITY_KEY)
+        if before is not None:
+            store.setValue(_ll.ACTIVITY_KEY, before)
+        store.sync()
+
+
 @requires_qt
 def test_hex_labels_copy_and_toggle():
     """Hex readouts track the swatches and toggle via the persisted setting."""
@@ -459,11 +648,14 @@ def test_target_switch_logs_sync_stamp():
     probe = _Handler()
     from Lumina import sphere_docker as _sd
     _sd.LOG.addHandler(probe)
+    level = _sd.LOG.level
+    _sd.lumina_logging.set_activity(True)       # part of "Log what I use"
     try:
         d._targets["shadow"] = _QColor("#2b0850")
         d._on_target_changed("shadow")
     finally:
         _sd.LOG.removeHandler(probe)
+        _sd.LOG.setLevel(level)
     stamps = [ln for ln in probe.lines if ln.startswith("TARGET_SYNC")]
     assert len(stamps) == 1, probe.lines
     assert "version=%s" % _sd.PLUGIN_VERSION in stamps[0], stamps[0]
@@ -472,7 +664,7 @@ def test_target_switch_logs_sync_stamp():
     import re as _re
     lch = _re.search(r"lch=\((\d+,\d+,\d+)\)", stamps[0]).group(1)
     assert "sliders=(%s)" % lch in stamps[0], stamps[0]
-    assert "sphere_docker.py" in stamps[0], stamps[0]
+    assert "module=" not in stamps[0], stamps[0]      # a folder path
 
 
 @requires_qt
@@ -998,6 +1190,56 @@ def test_a_colour_changed_while_lumina_was_not_looking_is_still_adopted(monkeypa
     d2._sampler_baseline = (0x2e, 0x1a, 0x2a)     # last seen: the base
     d2._sync_after_canvas_change()
     assert [c for c, _f in noted2] == [(0x3a, 0x7b, 0xd5)]
+
+
+@requires_qt
+@pytest.mark.parametrize("first_look", ["_poll_sampler", "_sync_after_canvas_change"])
+def test_first_run_is_not_greeted_by_kritas_black(monkeypatch, first_look):
+    """A new user's brush is Krita's default black. Lumina took it up as the
+    base, so the first thing they saw was a black sphere (2027-01-01)."""
+    _app_or_skip()
+    d, noted = _custom_trio_docker(monkeypatch, "#000000")
+    d._settings_restored = False
+    getattr(d, first_look)()
+    d._poll_sampler()
+    assert noted == []
+    assert d._targets["base"].name() == "#2e1a2a"
+    _fake_krita(monkeypatch, _FakeView(_managed("#3a7bd5", _SRGB)))
+    d._poll_sampler()                      # the first real pick still lands
+    _fake_krita(monkeypatch, _FakeView(_managed("#000000", _SRGB)))
+    d._poll_sampler()                      # and so does black, once picked
+    assert [c for c, _f in noted] == [(0x3a, 0x7b, 0xd5), (0, 0, 0)]
+
+
+@requires_qt
+@pytest.mark.parametrize("fg", ["#f2ad96", "#f1ad96"])     # (one step of rounding off)
+@pytest.mark.parametrize("first_look", ["_poll_sampler", "_sync_after_canvas_change"])
+def test_a_sphere_pick_is_not_a_new_base_after_a_restart(monkeypatch, first_look, fg):
+    """Krita remembers the brush colour. Picked on the sphere, it came back at
+    the next start as a new base and replaced the saved three (2027-01-01)."""
+    _app_or_skip()
+    d, noted = _custom_trio_docker(monkeypatch, fg)
+    d._settings_restored = True
+    d._recent.set_colors(["#481719", "#f2ad96"])
+    getattr(d, first_look)()
+    d._poll_sampler()
+    assert noted == []
+    assert [d._targets[k].name() for k in ("base", "shadow", "light")] == [
+        "#2e1a2a", "#5b3323", "#ca9786"]
+    # Chosen in Krita later on, a Recent pick's colour is a pick like any other.
+    for hexa in ("#3a7bd5", "#481719"):
+        _fake_krita(monkeypatch, _FakeView(_managed(hexa, _SRGB)))
+        d._poll_sampler()
+    assert [c for c, _f in noted] == [(0x3a, 0x7b, 0xd5), (0x48, 0x17, 0x19)]
+
+
+@requires_qt
+def test_after_the_first_run_black_is_taken_up_as_before(monkeypatch):
+    _app_or_skip()
+    d, noted = _custom_trio_docker(monkeypatch, "#000000")
+    d._settings_restored = True
+    d._poll_sampler()
+    assert noted == [((0, 0, 0), True)]
 
 
 @requires_qt
