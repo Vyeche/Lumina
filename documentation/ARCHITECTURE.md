@@ -380,7 +380,7 @@ blocks its signals, so the integer slider never overwrites an exact value.
 
 Krita's color is the source of truth: it replaces Lumina's selected target and is
 never written back on an external change. Lumina only writes Krita's foreground
-when the user acts in Lumina (sphere click, *Use base color as brush*).
+when the user acts in Lumina (sphere click, *Use base colour as brush*).
 
 - **Working space.** Target numbers are in the *active layer's* profile
   (`_space_profile`), matching Krita's Specific Color Selector, which is locked to

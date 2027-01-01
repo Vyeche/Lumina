@@ -85,7 +85,7 @@ shows the selected target, and its toggle — **EDIT SHADE**, **EDIT BASE** or
 its light and shadow (eyedropper-style); a shadow or highlight takes the color
 as typed. The previous box stays display-only.
 
-The **Use base color as brush** button lives in the gear **Settings** popup:
+The **Use base colour as brush** button lives in the gear **Settings** popup:
 it sends the base colour to Krita's foreground. Slider edits never touch the
 brush on their own.
 
@@ -175,7 +175,7 @@ selected; with the shade or highlight selected, only that target is replaced.
 immediately, so you can paint with the value you just read, and the colour lands
 in **Recent picks**. The lemon pops on a click; hold the button long enough and
 it starts to sweat. Arrow keys nudge it a pixel at a time for a precise pick
-(Enter picks). **Use base color as brush** in the gear's Settings sends the base
+(Enter picks). **Use base colour as brush** in the gear's Settings sends the base
 colour across without a drag.
 
 > The core rule of this tool: **the sphere's colours change only from the

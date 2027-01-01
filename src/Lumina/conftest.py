@@ -6,6 +6,7 @@ one real file: what an earlier test saved (undo history, colours) changed
 what a later one saw, and results differed between a desktop that had run
 the suite before and a fresh CI runner.
 """
+import gc
 import sys
 import traceback
 
@@ -13,8 +14,9 @@ import pytest
 
 try:
     from PyQt5.QtCore import QSettings
+    from PyQt5.QtWidgets import QApplication
 except ImportError:          # tests that need Qt skip themselves
-    QSettings = None
+    QSettings = QApplication = None
 
 
 @pytest.fixture(autouse=True)
@@ -69,6 +71,25 @@ def _silent_sounds(monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _no_painting_of_leftover_windows():
+    """Stop painting the windows a test leaves open. Nothing refers to them
+    any more, so Python's garbage collector destroys them at some later
+    moment. They were still being painted, and when the collector ran during
+    that, Qt crashed (it can't destroy what is being painted; about 1 run in
+    25). In Krita the panel belongs to Krita's own window, so the collector
+    never destroys it. (Hiding them instead wakes the helper, which then
+    looks for a new spot in a panel that is going away.)"""
+    yield
+    if QApplication is None or QApplication.instance() is None:
+        return
+    for w in QApplication.topLevelWidgets():
+        w.setUpdatesEnabled(False)
+    # Keeps the memory use down (a fifth less in the helper tests). Not a
+    # full collect(): after every test that made the run a quarter slower.
+    gc.collect(1)
+
+
 def pytest_sessionfinish(session, exitstatus):
     """Destroy the windows tests left behind while the app is still here.
     Left to the interpreter's exit, PyQt destroys them after Python has
@@ -76,12 +97,11 @@ def pytest_sessionfinish(session, exitstatus):
     then segfaults: a passing run ends with exit code 139."""
     try:
         from PyQt5 import sip
-        from PyQt5.QtWidgets import QApplication, QWidget
+        from PyQt5.QtWidgets import QWidget
     except ImportError:
         return
     if QApplication.instance() is None:
         return
-    import gc
     gc.collect()
     left = [o for o in gc.get_objects()
             if isinstance(o, QWidget) and not sip.isdeleted(o) and sip.ispyowned(o)]

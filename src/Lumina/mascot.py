@@ -126,7 +126,7 @@ TIPS: Dict[str, str] = {
     "quality": "If the sliders feel slow on a big document, set Quality to "
                "Low in Settings (the gear).",
     "brush": "Slider edits don't change your brush. Settings > \"Use base "
-             "color as brush\" sends the base over.",
+             "colour as brush\" sends the base over.",
 }
 
 # Tips offered on request, in this order once the contextual ones are seen.
@@ -421,6 +421,8 @@ class SpeechBubble(QWidget):
             y, self._tail_up = above_y, False
         else:
             y, self._tail_up = anchor.y() + (gap if gap_below is None else gap_below), True
+            # No room below either: over its feet rather than cut off.
+            y = max(visible.top() + 2, min(y, visible.bottom() - 2 - bh))
         self._tail_x = max(14, min(bw - 14, anchor.x() - x))
         self.setGeometry(x, y, bw, bh)
         if pop:
@@ -979,11 +981,15 @@ class Lumen(QWidget):
             self._scale_anim = None
             self._flight = None
         self._host = host
-        self._set_scale(self.canvas_scale() if host is not None else 1.0)
+        if not self._touring:          # small while it is in the panel
+            self._set_scale(self.canvas_scale() if host is not None else 1.0)
         for obj in self._watched:
             if _alive(obj):
                 obj.removeEventFilter(self)
-        self._watched = [o for o in (host, self._docker) if o is not None]
+        # The canvas too: another docker opening takes space from it while the
+        # window and our own docker stay as they are.
+        canvas = host.centralWidget() if host is not None else None
+        self._watched = [o for o in (host, canvas, self._docker) if o is not None]
         for obj in self._watched:
             obj.installEventFilter(self)
 
@@ -1072,6 +1078,8 @@ class Lumen(QWidget):
         """Eyes, then head, then ears on the pointer."""
         if not self.enabled or not self.isVisible() or self.drawing:
             return
+        if self.alpha < 0.5:
+            return              # faded between strokes: nobody sees its eyes
         now = self._clock()
         try:
             cur = QCursor.pos()
@@ -1238,7 +1246,9 @@ class Lumen(QWidget):
                     self.layout_changed()
                 elif et in (QEvent.Move, QEvent.Resize) and self.canvas_mode:
                     self.layout_changed()
-            elif obj is self._host and et == QEvent.Resize:
+            elif et == QEvent.Resize or (et == QEvent.Move and obj is not self._host):
+                if obj is self._host and (self.visiting or self._bubble_text):
+                    self._break_off()      # what it points at has moved
                 self.layout_changed()
         except Exception:  # pragma: no cover - observing must never break Krita
             pass
@@ -1364,6 +1374,8 @@ class Lumen(QWidget):
         if on:
             self.perch = None
             self.at_home = False
+            # Strokes made while it was off must not leave it faded.
+            self.alpha, self._fade, self.drawing = 1.0, None, False
             self.start()
         else:
             for t in (self._frame, self._fidget, self._doze, self._unfade_timer,
@@ -1589,6 +1601,11 @@ class Lumen(QWidget):
         if not self.enabled or not self.isVisible() or self.drawing \
                 or not self.krita_active():
             return False
+        if self._drag_from is not None:
+            return False                # being carried: don't fly out of the hand
+        if not force and not self.canvas_mode and \
+                not self._visible_rect_content().contains(self.pos_f.toPoint()):
+            return False                # scrolled away: nobody would see it
         now = self._clock()
         if now - self._last_canvas < CANVAS_QUIET_S:
             return False
@@ -1775,6 +1792,20 @@ class Lumen(QWidget):
             return self._host.rect()
         return self._visible_rect_content()
 
+    def _break_off(self) -> None:
+        """Stop an outing or a remark where it is (the panel is hidden, the
+        window resized). A tip it hadn't said yet comes again later."""
+        unsaid = self._drop_tip_in_flight()
+        self._later = None
+        self._flight = None
+        self._rubbing_edge = False
+        self.visiting = False
+        self._end_tour_now()
+        self.hide_bubble()
+        if unsaid is not None:
+            self._pending = ("tip", unsaid)
+            self._retry.start(5000)
+
     def reperch(self, first: bool = False) -> None:
         """Re-check where it lives; stay, move or hide."""
         if not self.enabled or not _alive(self._docker):
@@ -1788,9 +1819,9 @@ class Lumen(QWidget):
         self._attach()
         docker_shown = self._docker.isVisible() or not self.canvas_mode
         if not docker_shown:
+            self._break_off()
             self.hide()
             self.hit.hide()
-            self.bubble.hide()
             return
         if self.canvas_mode:
             if self._touring:
@@ -1990,8 +2021,12 @@ class Lumen(QWidget):
         return _envelope(t) * strength
 
     def _fade_to(self, value: float, seconds: float) -> None:
+        if not self.enabled or not self.isVisible():
+            # Nothing would run the fade, and it would play when shown again.
+            self.alpha, self._fade = float(value), None
+            return
         self._fade = (self.alpha, float(value), self._clock(), seconds)
-        if self.enabled and self.isVisible() and not self._frame.isActive():
+        if not self._frame.isActive():
             self._frame.start()
 
     def _wake_frame(self) -> None:
@@ -2560,7 +2595,8 @@ class Lumen(QWidget):
         panel's edge, or a loop in place, then home again. Never while
         drawing, asleep, visiting or talking."""
         try:
-            if (self.canvas_mode and self.enabled and self.at_home and not self.visiting
+            if (self.canvas_mode and self.enabled and self.isVisible()
+                    and self.at_home and not self.visiting
                     and not self.drawing and not self.asleep and self.alpha > 0.9
                     and not self._bubble_text and self._flight is None
                     and self._later is None and self._drag_from is None
@@ -2607,7 +2643,7 @@ class Lumen(QWidget):
 
     def _patrol(self, hops: int) -> None:
         """Drift along the edges near the docker, resting between hops."""
-        if self.drawing or self.visiting:
+        if self.drawing or self.visiting or not self.canvas_mode:
             return
         if hops <= 0:
             self._wander_home()

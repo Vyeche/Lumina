@@ -14,11 +14,11 @@ from typing import List, Optional, Sequence, Tuple
 import math
 import time
 
-from PyQt5.QtCore import (Qt, QEasingCurve, QPoint, QPointF, QRect, QRectF, QSize,
+from PyQt5.QtCore import (Qt, QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, QSize,
                          QTimer, QVariantAnimation, pyqtSignal)
 from PyQt5.QtGui import (QBrush, QColor, QConicalGradient, QFont, QLinearGradient,
                          QPainter, QPainterPath, QPen, QPolygonF)
-from PyQt5.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy,
+from PyQt5.QtWidgets import (QAbstractButton, QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy,
                              QSlider, QStyle, QStyleOption, QVBoxLayout, QWidget)
 
 from .derivation import from_oklch, to_oklch
@@ -60,6 +60,61 @@ def _flash_clamped(widget) -> None:
         pass
 
 
+class FocusRing(QWidget):
+    """Shows which control the keyboard is on.
+
+    One ring is shared by all the watched controls and sits inside the one
+    that has focus, (round the outside of a tick box), so it scrolls along with it. Only focus that
+    arrives by key shows it: a click already tells you where you are.
+    """
+
+    COLOR = QColor(74, 153, 246)
+    KEYS = (Qt.TabFocusReason, Qt.BacktabFocusReason, Qt.ShortcutFocusReason)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self.setStyleSheet("background: transparent;")
+        self._target = None
+        self.hide()
+
+    def watch(self, *widgets) -> None:
+        for w in widgets:
+            w.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        et = event.type()
+        if et == QEvent.FocusIn and event.reason() in self.KEYS:
+            self._target = obj
+            self._place(obj)
+            self.raise_()
+        elif et == QEvent.FocusOut and self._target is obj:
+            self._target = None
+            self.hide()
+        elif et in (QEvent.Resize, QEvent.Move) and self._target is obj:
+            self._place(obj)
+        return False
+
+    def _place(self, obj) -> None:
+        if isinstance(obj, QCheckBox):
+            # Its tick box touches its left edge: go round the outside.
+            self.setParent(obj.parentWidget())
+            self.setGeometry(obj.geometry().adjusted(-5, -1, 1, 1))
+        else:
+            self.setParent(obj)
+            self.setGeometry(obj.rect())
+        self.setVisible(True)
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setPen(QPen(self.COLOR, 2.0))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 5, 5)
+        p.end()
+
+
 class TypedReadout(QLineEdit):
     """Editable numeric readout: Enter commits, blur reverts half-typed text.
 
@@ -98,6 +153,24 @@ class TypedReadout(QLineEdit):
 # ---------------------------------------------------------------------------
 # Accent color palette — one tint per control family (Blender/Substance look)
 # ---------------------------------------------------------------------------
+class DropDown(QComboBox):
+    """A combo box with the panel's own thin arrow. Styling the box at all
+    leaves the system's arrow in a raised-button bevel."""
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        pen = QPen(QColor("#c5cbd8" if self.isEnabled() else "#5c6473"), 1.5)
+        pen.setCapStyle(Qt.RoundCap)
+        pen.setJoinStyle(Qt.RoundJoin)
+        p.setPen(pen)
+        x, y = self.width() - 12.0, self.height() / 2.0
+        p.drawPolyline(QPolygonF([QPointF(x - 3.5, y - 1.75), QPointF(x, y + 1.75),
+                                  QPointF(x + 3.5, y - 1.75)]))
+        p.end()
+
+
 class CheckBox(QCheckBox):
     """A QCheckBox that draws its own tick box.
 
@@ -114,6 +187,10 @@ class CheckBox(QCheckBox):
     def __init__(self, text: str = "", parent=None):
         super().__init__(text, parent)
         self.setCursor(Qt.PointingHandCursor)
+        # The same size as the popup's other labels.
+        font = self.font()
+        font.setPixelSize(10)
+        self.setFont(font)
 
     def sizeHint(self):
         hint = super().sizeHint()
@@ -1290,7 +1367,7 @@ class SettingsPanel(QWidget):
         root.addLayout(qrow)
 
         # The tick box is drawn by hand -- see CheckBox for why.
-        self.pointer_cb = CheckBox("Show color cursor")
+        self.pointer_cb = CheckBox("Show colour cursor")
         self.pointer_cb.setChecked(True)
         root.addWidget(self.pointer_cb)
 
@@ -1318,6 +1395,8 @@ class SettingsPanel(QWidget):
         combo_qss = (
             "QComboBox { background-color: #21252e; color: #e2e6ef; font-size: 10px; "
             "border: 1px solid rgba(255,255,255,60); border-radius: 4px; padding: 2px 6px; }"
+            # (Else an old raised-button bevel; DropDown draws the arrow.)
+            "QComboBox::drop-down { border: none; width: 18px; }"
             "QComboBox QAbstractItemView { background-color: #23272f; color: #e7eaf2; "
             "selection-background-color: #3a4250; border: 1px solid #4a5260; }")
 
@@ -1327,26 +1406,24 @@ class SettingsPanel(QWidget):
             lab = QLabel(label)
             lab.setFixedWidth(110)
             row.addWidget(lab)
-            box = QComboBox()
+            box = DropDown()
             for data, text in items:
                 box.addItem(text, data)
             box.setCursor(Qt.PointingHandCursor)
             box.setStyleSheet(combo_qss)
+            box.setAccessibleName(label)
             set_tooltip(box, tip)
             row.addWidget(box, 1)
             return row, box
         self._combo_row = combo_row
-        self.skin_combo = QComboBox()
+        self.skin_combo = DropDown()
+        self.skin_combo.setAccessibleName("Helper")
         for skin in mascot_skins.choices():
             self.skin_combo.addItem(skin.name, skin.key)
             self.skin_combo.setItemData(self.skin_combo.count() - 1, skin.blurb,
                                         Qt.ToolTipRole)
         self.skin_combo.setCursor(Qt.PointingHandCursor)
-        self.skin_combo.setStyleSheet(
-            "QComboBox { background-color: #21252e; color: #e2e6ef; font-size: 10px; "
-            "border: 1px solid rgba(255,255,255,60); border-radius: 4px; padding: 2px 6px; }"
-            "QComboBox QAbstractItemView { background-color: #23272f; color: #e7eaf2; "
-            "selection-background-color: #3a4250; border: 1px solid #4a5260; }")
+        self.skin_combo.setStyleSheet(combo_qss)
         set_tooltip(self.skin_combo, "Choose your helper (more can be added)")
         hrow.addWidget(self.skin_combo, 1)
         root.addLayout(hrow)
@@ -1379,9 +1456,9 @@ class SettingsPanel(QWidget):
         # full-width button: it is an action, not a setting, and the panel reads
         # better without it. Kept short-tooltipped -- see the main panel notes
         # on Qt rendering long tooltips as screen-wide banners.
-        self.apply_btn = QPushButton("Use base color as brush")
+        self.apply_btn = QPushButton("Use base colour as brush")
         self.apply_btn.setCursor(Qt.PointingHandCursor)
-        set_tooltip(self.apply_btn, "Send the base color to Krita's brush color")
+        set_tooltip(self.apply_btn, "Send the base colour to Krita's brush colour")
         self.apply_btn.setStyleSheet(
             "QPushButton { background-color: #3b414a; color: #ccd5e2; "
             "border: 1px solid rgba(255,255,255,60); border-radius: 5px; "
@@ -1429,7 +1506,7 @@ class SettingsPanel(QWidget):
 
         self.azimuth.valueChanged.connect(self._emit)
         self.elevation.valueChanged.connect(self._emit)
-        self.highlight_size.valueChanged.connect(self._emit)
+        self.highlight_size.valueChanged.connect(self._on_highlight_moved)
         self.sticky.valueChanged.connect(self._emit)
         self.pointer_cb.stateChanged.connect(self._emit)
         self.hex_cb.stateChanged.connect(self._emit)
@@ -1456,6 +1533,10 @@ class SettingsPanel(QWidget):
         for btn, col in ((self.apply_btn, QColor("#ccd5e2")), (reset, QColor("#e2e6ef")),
                          (save, QColor("#78dcaa"))):
             btn.clicked.connect(lambda _c=False, b=btn, c=col: self.ripple_at(b, c))
+
+        self._focus_ring = FocusRing(self)
+        self._focus_ring.watch(*[w for w in self.findChildren(QWidget)
+                                 if isinstance(w, (QAbstractButton, QSlider, QComboBox))])
 
     def ripple_at(self, widget, color=None, at=None) -> None:
         """A soft ripple on ``widget`` (at its centre, or ``at`` within it)."""
@@ -1499,11 +1580,13 @@ class SettingsPanel(QWidget):
         sl.setRange(lo, hi)
         sl.setValue(value)
         sl.setProperty("typed_unit", unit)
+        sl.setAccessibleName(label)
         rh.addWidget(sl, 1)
         # Canonical-with-unit readout (86% / 309° / 64): self-describing,
         # permissive on input via the shared parser. Enter commits; moving
         # focus away reverts.
         val = TypedReadout()
+        val.setAccessibleName(label + " value")
         val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         rh.addWidget(val)
         sl.valueChanged.connect(
@@ -1560,12 +1643,18 @@ class SettingsPanel(QWidget):
             b.setStyleSheet(self._btn_style(n == name))
         self._emit()
 
-    def _emit(self, *_a):
+    def _on_highlight_moved(self, value) -> None:
+        # Left out of _emit's state: this slider can't show a highlight
+        # broader than shininess 8, so sending it along when a box was ticked
+        # narrowed the highlight (and switched the Matte preset off).
+        self._emit(highlight_size=value)
+
+    def _emit(self, *_a, **moved):
         if self._on_change is not None:
             self._on_change({
+                **moved,
                 "azimuth": self.azimuth.value(),
                 "elevation": self.elevation.value(),
-                "highlight_size": self.highlight_size.value(),
                 "sticky": self.sticky.value(),
                 "quality": self._quality,
                 "pointer": self.pointer_cb.isChecked(),
@@ -1779,10 +1868,37 @@ class _SectionHeader(QWidget):
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAttribute(Qt.WA_Hover, True)
+        font = self.font()
+        font.setPixelSize(12)       # a step above the 11 px row labels
+        self.setFont(font)
+        self._name_state()
+
+    def _name_state(self) -> None:
+        """What a screen reader says: the title and whether it is open."""
+        self.setAccessibleName("%s, %s" % (
+            self._title, "open" if self._expanded else "closed"))
 
     def set_expanded(self, expanded: bool) -> None:
         self._expanded = bool(expanded)
+        self._name_state()
         self.update()
+
+    def _toggle(self) -> None:
+        self._expanded = not self._expanded
+        self._name_state()
+        self.update()
+        # Let the owning CollapsibleSection mirror the state.
+        parent = self.parent()
+        if isinstance(parent, CollapsibleSection):
+            parent.set_expanded(self._expanded)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+            if not event.isAutoRepeat():
+                self._toggle()
+            event.accept()
+        else:
+            super().keyPressEvent(event)
 
     def mousePressEvent(self, event):
         try:
@@ -1794,14 +1910,7 @@ class _SectionHeader(QWidget):
                     event.accept()
                     return
                 self._last_toggle_ms = now_ms
-                self._expanded = not self._expanded
-                self.update()
-                window = self.window()
-                if window is not None:
-                    # Let the owning CollapsibleSection mirror the state.
-                    parent = self.parent()
-                    if isinstance(parent, CollapsibleSection):
-                        parent.set_expanded(self._expanded)
+                self._toggle()
         except Exception:  # pragma: no cover - cosmetic only
             pass
 

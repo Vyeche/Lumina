@@ -231,7 +231,7 @@ class ColorEngine:
     # RENDER_ALGORITHM_VERSION whenever any class-level constant or pipeline
     # stage above changes output pixels; GEOMETRY_ALGORITHM_VERSION covers
     # the normal/mask/coverage grids, which derive purely from dimensions.
-    RENDER_ALGORITHM_VERSION = 7  # #53: Area light normalised and soft
+    RENDER_ALGORITHM_VERSION = 8  # #137: higher contrast deepens
     GEOMETRY_ALGORITHM_VERSION = 1
 
     DARK_FALLOFF = 0.80
@@ -418,10 +418,20 @@ class ColorEngine:
         idx = int(max(0.0, min(1.0, value)) * last + 0.5)
         return table[idx]
 
+    @staticmethod
+    def _contrast_power_for(contrast: float) -> float:
+        """The curve's exponent for a contrast of 0..2 (1 is neutral).
+
+        Below 1 it pushes tones away from the midtone (more contrast), above 1
+        it pulls them in: 0 -> 2, 1 -> 1, 2 -> 0.5, every step counting. Until
+        #137 the contrast itself was the exponent, which ran backwards.
+        """
+        return 2.0 ** (1.0 - max(0.0, min(2.0, float(contrast))))
+
     def _build_contrast_lut(self) -> None:
         # Endpoint-preserving power curve sampled once per contrast change.
         n = self.CONTRAST_LUT_SIZE
-        contrast = max(0.5, min(2.0, float(self.contrast)))
+        power = self._contrast_power_for(self.contrast)
         self._contrast_lut_value = float(self.contrast)
         lut: List[float] = []
         for i in range(n):
@@ -432,7 +442,7 @@ class ColorEngine:
                 lut.append(1.0)
             else:
                 centered = 2.0 * luma - 1.0
-                lut.append(0.5 + 0.5 * math.copysign(abs(centered) ** contrast, centered))
+                lut.append(0.5 + 0.5 * math.copysign(abs(centered) ** power, centered))
         self._contrast_lut = lut
 
     def _contrast_from_lut(self, luma: float) -> float:
@@ -1108,7 +1118,7 @@ class ColorEngine:
         # The old 0.5-centered linear rescale hard-crushed everything below
         # 0.5-0.5/contrast to exact black, erasing shadows and the rim.
         luma = max(0.0, min(1.0, float(luma)))
-        contrast = max(0.5, min(2.0, float(contrast)))
+        power = ColorEngine._contrast_power_for(contrast)
 
         if luma <= 0.0:
             return 0.0
@@ -1116,7 +1126,7 @@ class ColorEngine:
             return 1.0
 
         centered = 2.0 * luma - 1.0
-        shaped = math.copysign(abs(centered) ** contrast, centered)
+        shaped = math.copysign(abs(centered) ** power, centered)
         return 0.5 + 0.5 * shaped
 
     def _apply_contrast(self, color: Color) -> Color:

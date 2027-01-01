@@ -41,6 +41,11 @@ import math
 LIGHT_LIFT = 0.174
 KEY_HUE = 37.3
 LIGHT_HUE_CAP = 56.7
+# Opposite the key (teal, near 217) the short way round to it flips from one
+# side to the other. Within this many degrees of there the swing eases to zero,
+# or two almost equal teals got a green and a blue light (#137). Every measured
+# reference colour lies outside.
+LIGHT_FLIP_EASE = 30.0
 LIGHT_C_GAIN = 0.516
 LIGHT_C_ADD = 0.073
 
@@ -105,8 +110,9 @@ def to_oklch(rgb):
     return L, math.hypot(a, b), math.degrees(math.atan2(b, a)) % 360.0
 
 
-def from_oklch(L, C, h):
-    """(L, C, h) -> 8-bit (r, g, b), reducing chroma until it is in gamut."""
+def from_oklch(L, C, h, slack=1e-6):
+    """(L, C, h) -> 8-bit (r, g, b), reducing chroma until it is in gamut
+    (give or take ``slack`` per linear channel)."""
     L = max(0.0, min(1.0, L))
     rad = math.radians(h)
 
@@ -114,7 +120,7 @@ def from_oklch(L, C, h):
         return _oklab_to_linear(L, c * math.cos(rad), c * math.sin(rad))
 
     def inside(rgb):
-        return all(-1e-6 <= v <= 1.0 + 1e-6 for v in rgb)
+        return all(-slack <= v <= 1.0 + slack for v in rgb)
 
     if not inside(linear(C)):
         lo, hi = 0.0, C
@@ -156,7 +162,9 @@ def derive_lch(L, C, h):
 
     lift = LIGHT_LIFT * min(1.0, L / BLACK_KNEE)
     light_l = min(1.0, L + lift)
-    swing = max(-LIGHT_HUE_CAP, min(LIGHT_HUE_CAP, _short(KEY_HUE - h)))
+    to_key = _short(KEY_HUE - h)
+    swing = max(-LIGHT_HUE_CAP, min(LIGHT_HUE_CAP, to_key))
+    swing *= _smooth(0.0, LIGHT_FLIP_EASE, 180.0 - abs(to_key))
     light_h = (h + swing * grey) % 360.0
     light_c = LIGHT_C_GAIN * C + LIGHT_C_ADD * grey
 
@@ -189,10 +197,22 @@ def derive(rgb):
 # the RGB gamut holds at that lightness and hue (so 100% is "fully vivid"
 # whatever the hue -- raw chroma would top out at different values per hue).
 
+def _slider_slack(L):
+    """How far outside the gamut a slider colour may be, per linear channel.
+
+    On the way to pure blue one channel dips to -0.0007 before coming back.
+    Held to the exact edge, the search stopped there and blue lost a fifth of
+    its strength on the first slider step. The dip shrinks with the light (L
+    cubed), and so must this: a fixed amount turned near-black yellow red.
+    """
+    return min(1e-3, 0.011 * max(0.0, L) ** 3) + 1e-6
+
+
 def _in_gamut(L, C, h):
     rad = math.radians(h)
     rgb = _oklab_to_linear(L, C * math.cos(rad), C * math.sin(rad))
-    return all(-1e-6 <= v <= 1.0 + 1e-6 for v in rgb)
+    slack = _slider_slack(L)
+    return all(-slack <= v <= 1.0 + slack for v in rgb)
 
 
 def max_chroma(L, h):
@@ -244,4 +264,4 @@ def from_slider(h, rel, L):
     """(hue degrees, relative chroma 0..1, lightness 0..1) -> 8-bit (r, g, b)."""
     L = max(0.0, min(1.0, L))
     rel = max(0.0, min(1.0, rel))
-    return from_oklch(L, rel * max_chroma(L, h), h % 360.0)
+    return from_oklch(L, rel * max_chroma(L, h), h % 360.0, _slider_slack(L))

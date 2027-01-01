@@ -4,6 +4,7 @@ Time comes from a fake clock, so nothing here sleeps or depends on how fast
 the machine is (the PS4 runner is about 11x slower than a desktop).
 """
 
+import random
 import math
 import os
 import sys
@@ -3021,3 +3022,164 @@ def test_lunas_legs_show_through_a_leap_and_its_landing():
 def test_a_cat_never_rocks_side_to_side_unasked():
     from Lumina.mascot import Lumen
     assert "dance" not in Lumen.CAT_ANTICS
+
+
+def _events(n=10):
+    for _ in range(n):
+        _app().processEvents()
+
+
+@requires_qt
+def test_hiding_the_panels_never_loses_the_helper():
+    """An outing started or under way while the panels were hidden left it
+    hidden for good; a tip's bubble stayed behind over the painting."""
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g.reperch()
+    assert g.isVisible()
+    for start_hidden in (True, False):
+        for roll in (0.1, 0.5, 0.7):
+            g.at_home = True
+            g._rng = type("Rng", (random.Random,), {"random": lambda self, r=roll: r})(1)
+            if start_hidden:
+                d.hide(); g.reperch()
+                g._on_wander()
+            else:
+                g._on_wander()
+                _settle(g, clock, 0.5)
+                d.hide(); g.reperch()
+            assert not g._touring and g._flight is None
+            d.show(); _events(); g.reperch()
+            assert g.isVisible() and g.hit.isVisible(), (start_hidden, roll)
+            assert g.at_home and g.S == g.canvas_scale()
+    g._seen.clear()
+    clock.t += 1000
+    assert g.tip("preset")
+    _settle(g, clock, 8)
+    assert g.bubble.isVisible()
+    d.hide(); g.reperch()
+    _settle(g, clock, 2)
+    assert not g.bubble.isVisible() and not g._bubble_text and not g.zap.isVisible()
+    d.show()
+
+
+@requires_qt
+def test_the_helper_is_never_left_faded_after_being_off_or_hidden():
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g.reperch()
+    g.set_enabled(False)
+    g.note_canvas(True); g.note_canvas(False)
+    g.set_enabled(True)
+    _settle(g, clock, 2)
+    assert g.alpha == 1.0 and g.hit.isVisible()
+    g.note_canvas(True); _settle(g, clock, 2); g.note_canvas(False)
+    assert g.alpha < 0.1
+    d.hide(); g.reperch()
+    clock.t += 60
+    g._come_back()
+    d.show(); _events(); g.reperch()
+    _settle(g, clock, 2)
+    assert g.alpha == 1.0 and g.hit.isVisible()
+
+
+@requires_qt
+def test_undocking_in_the_middle_of_a_stroll_raises_nothing():
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g.reperch()
+    g.at_home = False
+    g._patrol(2)
+    d.setFloating(True); _events(); g.reperch()
+    assert not g.canvas_mode
+    g._patrol(1)
+    d.setFloating(False)
+
+
+@requires_qt
+def test_a_tip_goes_home_when_the_window_is_resized():
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g.reperch()
+    g._seen.clear()
+    clock.t += 1000
+    assert g.tip("preset")
+    _settle(g, clock, 8)
+    assert g.visiting and g.bubble.isVisible()
+    win.resize(1000, 900); _events(); g.reperch(); _settle(g, clock, 5)
+    assert not g.visiting and not g.bubble.isVisible()
+    assert win.rect().contains(g.geometry())
+    g._say("Hehe!", 30.0)                       # a remark made at home too
+    _settle(g, clock, 1)
+    assert g.bubble.isVisible()
+    win.resize(900, 700); _events(); g.reperch(); _settle(g, clock, 1)
+    assert not g.bubble.isVisible()
+
+
+@requires_qt
+def test_the_helper_notices_the_canvas_changing_size():
+    """Another docker opening shrinks the canvas while the window and our own
+    docker stay put: the helper sat on the new docker and took its clicks."""
+    from PyQt5.QtCore import QSize
+    from PyQt5.QtGui import QResizeEvent
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g.reperch()
+    g._relayout.stop()
+    size = win.centralWidget().size()
+    _app().sendEvent(win.centralWidget(), QResizeEvent(size - QSize(250, 0), size))
+    assert g._relayout.isActive()
+
+
+@requires_qt
+def test_a_waiting_tip_leaves_a_carried_helper_alone():
+    from PyQt5.QtCore import QPoint
+    clock = Clock()
+    win, d = _krita_like()
+    g = _lumen(d, clock)
+    g.reperch()
+    g._seen.clear()
+    clock.t += 1000
+    g._drag_from = QPoint(5, 5)
+    assert not g.tip("preset")
+    assert g._pending == ("tip", "preset") and "preset" not in g._seen
+    g._drag_from = None
+    assert g.tip("preset")
+
+
+@requires_qt
+def test_a_tip_is_not_spent_where_nobody_can_see_it():
+    clock = Clock()
+    d = _docker(height=900)
+    g = _lumen(d, clock)
+    g.reperch()
+    g._seen.clear()
+    clock.t += 1000
+    from PyQt5.QtCore import QPointF, QRect
+    g._visible_rect_content = lambda: QRect(0, 0, 300, 200)
+    g.pos_f = QPointF(100, 700)
+    assert not g.tip("preset") and "preset" not in g._seen
+    assert g._can_speak(force=True)             # asked for from the menu: answer
+    g.pos_f = QPointF(100, 100)
+    assert g.tip("preset")
+
+
+@requires_qt
+def test_a_bubble_with_no_room_is_kept_on_screen():
+    _app()
+    from PyQt5.QtCore import QPoint, QRect
+    from PyQt5.QtGui import QColor
+    from PyQt5.QtWidgets import QWidget
+    from Lumina.mascot import SpeechBubble
+    parent = QWidget()
+    parent.resize(300, 200)
+    b = SpeechBubble(parent)
+    for y in range(0, 200, 20):
+        b.show_text("A rather long remark that takes several lines. " * 2,
+                    QPoint(150, y), QColor("white"), QRect(0, 0, 300, 200))
+        assert parent.rect().contains(b.geometry()), y
