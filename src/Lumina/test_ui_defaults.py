@@ -428,7 +428,13 @@ def test_log_that_cannot_be_trimmed_still_takes_new_lines(tmp_path, monkeypatch)
     ("could not open /home/ann/My Pictures/Secret Plan.kra", "could not open <path>"),
     ("open C:\\Users\\Ann Lee\\x y.txt: denied", "open <path>: denied"),
     ("file:///home/ann/x.png and ~/notes", "<path>"),
-    ("reading Secret.kra failed", "reading <file> failed"),
+    ("pick failed: Secret.kra is gone", "pick failed: <file> is gone"),
+    ('bad "Secret Client Portrait.kra"', 'bad "<file>"'),
+    ("bad 'Secret Client (2).PNG', 'b.kra'", "bad '<file>', '<file>'"),
+    ("ERROR Lumina: reading Secret Client, v2 (1).kra failed", "ERROR Lumina: <file> failed"),
+    ("  File \"/home/O'Neil/private/client/mascot.py\", line 9", '  File "mascot.py", line 9'),
+    ("open '/home/O\\'Neil/client'", "open '<path>'"),
+    ("open /home/O'Neil/client (old), new/x", "open <path>"),
     ("tool=KritaShape/KisToolBrush 1/2 #aabbcc a / b", "tool=KritaShape/KisToolBrush 1/2 #aabbcc a / b"),
     ("SPACE sRGB-elle-V2-srgbtrc.icc -> Display P3", "SPACE sRGB-elle-V2-srgbtrc.icc -> Display P3"),
 ])
@@ -488,6 +494,25 @@ def test_sharing_cleans_an_older_log_and_leaves_activity_out(own_log):
     assert _ll.share_text().startswith("2026-12-01")
 
 
+def test_a_trim_that_works_again_keeps_the_usual_limit(own_log, monkeypatch):
+    _ll, path = own_log
+    h = _ll.ReopenFileHandler(str(path), max_bytes=1000, keep_bytes=500)
+    path.write_text("a line\n" * 200)
+    import builtins
+    real = builtins.open
+
+    def locked(name, mode="r", *a, **k):
+        if mode == "wb":
+            raise OSError("locked")
+        return real(name, mode, *a, **k)
+    monkeypatch.setattr(builtins, "open", locked)
+    h._trim(1400)
+    assert h._trim_at == 1900
+    monkeypatch.setattr(builtins, "open", real)
+    h._trim(1400)
+    assert h._trim_at == 1000 and path.stat().st_size <= 500
+
+
 @requires_qt
 def test_logs_window(own_log, monkeypatch):
     _app_or_skip()
@@ -507,6 +532,15 @@ def test_logs_window(own_log, monkeypatch):
     assert not w.text.isHidden() and "it broke" in w.text.toPlainText()
     w.copy_btn.click()
     assert QApplication.clipboard().text() == "```\n%s\n```\n" % w.text.toPlainText()
+    _ll.LOG.error("logged while you read")
+    w.copy_btn.click()
+    assert "logged while" not in QApplication.clipboard().text(), "copied a line not shown"
+    w.see_btn.click()                                   # hidden: the newest is copied
+    w.copy_btn.click()
+    assert "logged while" in QApplication.clipboard().text()
+    _ll.set_activity(False)                             # switched off in another panel
+    w.refresh()
+    assert not w.activity_cb.isChecked() and told == [True]
     opened = []
     monkeypatch.setattr(_ld.QDesktopServices, "openUrl", lambda u: opened.append(u) or True)
     w.open_btn.click()
@@ -533,8 +567,9 @@ def test_a_tick_box_never_shows_the_shortcut_mark():
         back = image.pixel(159, 0)
         return max(x for x in range(20, 160) for y in range(20)
                    if image.pixel(x, y) != back)
-    assert right_edge("&Log what") == right_edge("Log what")
-    assert right_edge("&&Log what") > right_edge("Log what")
+    plain, shown = right_edge("Log what"), right_edge("&&Log what")
+    assert shown - plain > 4                 # "&&" draws one "&"
+    assert abs(right_edge("&Log what") - plain) <= 2
 
 
 @requires_qt

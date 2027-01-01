@@ -105,6 +105,9 @@ class LogsDialog(QDialog):
         return btn
 
     def refresh(self):
+        self.activity_cb.blockSignals(True)      # another panel may have changed it
+        self.activity_cb.setChecked(lumina_logging.activity())
+        self.activity_cb.blockSignals(False)
         self.text.setPlainText(lumina_logging.share_text() or NOTHING)
 
     def _open_folder(self):
@@ -126,7 +129,8 @@ class LogsDialog(QDialog):
 
     def _copy(self):
         """Exactly the text "See what you'd share" shows, as a code block."""
-        self.refresh()
+        if self.text.isHidden():      # else a line logged since would go unseen
+            self.refresh()
         text = self.text.toPlainText()
         if text == NOTHING:
             self.said.setText(NOTHING)

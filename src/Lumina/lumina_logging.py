@@ -29,13 +29,20 @@ KEEP_BYTES = 1_000_000
 ACTIVITY_KEY = "log_activity"     # the switch, in Lumina's settings; off unless set
 
 # A path starts at a drive, a slash, ~ or file:, never in the middle of a word
-# ("KritaShape/KisToolBrush" is not one). Unquoted it may hold spaces, so it runs
-# to the next character a path is unlikely to hold: better too much than a name.
+# ("KritaShape/KisToolBrush" is not one). Without quotes around it nobody can
+# tell where a path or a picture's name ends, as both may hold spaces, commas
+# and brackets, so the rest of that part of the line goes: better too much
+# than half a name.
 _ROOT = r"(?:file:/*|[A-Za-z]:[\\/]|~[\\/]|[\\/]{1,2})"
-_QUOTED_PATH = re.compile(r"(?P<q>['\"])" + _ROOT + r"(?P<rest>[^'\"\n]+)(?P=q)")
-_BARE_PATH = re.compile(r"(?<![\w/\\.<])" + _ROOT + r"(?P<rest>[^\s'\"<>|:;,()][^'\"<>|:;,()\n]*)")
-_PICTURE = re.compile(r"[^\s'\"\\/]+\.(?:kra|krz|ora|psd|png|jpe?g|webp|gif|tiff?|exr|svg|bmp)\b",
-                      re.IGNORECASE)
+_TYPES = r"\.(?:kra|krz|ora|psd|png|jpe?g|webp|gif|tiff?|exr|svg|bmp)"
+_IN_QUOTES = r"(?:\\(?P=q)|(?!(?P=q))[^\n])"        # \" inside "..." too
+_QUOTED_PATH = re.compile(r"(?P<q>['\"])" + _ROOT + r"(?P<rest>" + _IN_QUOTES + r"+)(?P=q)")
+_BARE_PATH = re.compile(r"(?<![\w/\\.<])" + _ROOT
+                        + r"(?P<rest>[^\s'\"<>|:](?:[^'\"<>|:\n]|(?<=\w)'(?=\w))*)")
+_QUOTED_PICTURE = re.compile(r"(?P<q>['\"])" + _IN_QUOTES + r"{1,300}?" + _TYPES + r"(?P=q)",
+                             re.IGNORECASE)
+_BARE_PICTURE = re.compile(r"(?:^|(?<=[\"<>|:]))([^\S\n]*)[^\"<>|:\n]*" + _TYPES + r"\b",
+                           re.IGNORECASE | re.MULTILINE)
 
 
 def _short(match):
@@ -49,7 +56,8 @@ def scrub(text):
     """``text`` without folder paths or picture names."""
     text = _QUOTED_PATH.sub(_short, text)
     text = _BARE_PATH.sub(_short, text)
-    return _PICTURE.sub("<file>", text)
+    text = _QUOTED_PICTURE.sub(r"\g<q><file>\g<q>", text)
+    return _BARE_PICTURE.sub(r"\1<file>", text)
 
 
 class ScrubFormatter(logging.Formatter):
@@ -64,7 +72,7 @@ class ReopenFileHandler(logging.Handler):
         super().__init__()
         self.baseFilename = os.path.abspath(path)
         self._keep_bytes = keep_bytes
-        self._trim_at = max_bytes
+        self._trim_at = self._max_bytes = max_bytes
         self.about = ""            # versions, written above a session's first line
 
     def emit(self, record):
@@ -90,6 +98,7 @@ class ReopenFileHandler(logging.Handler):
                 tail = f.read()
             with open(self.baseFilename, "wb") as f:
                 f.write(tail)
+            self._trim_at = self._max_bytes
         except OSError:
             # Locked or read-only: try again after more has been written, not
             # on every record, which would read a megabyte each time.
