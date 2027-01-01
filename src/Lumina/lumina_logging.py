@@ -31,14 +31,14 @@ ACTIVITY_KEY = "log_activity"     # the switch, in Lumina's settings; off unless
 # A path starts at a drive, a slash, ~ or file:, never in the middle of a word
 # ("KritaShape/KisToolBrush" is not one). Without quotes around it nobody can
 # tell where a path or a picture's name ends, as both may hold spaces, commas
-# and brackets, so the rest of that part of the line goes: better too much
-# than half a name.
+# and brackets, so the rest of the line goes with a path, and the words before
+# a picture's name with it: better too much than half a name.
 _ROOT = r"(?:file:/*|[A-Za-z]:[\\/]|~[\\/]|[\\/]{1,2})"
 _TYPES = r"\.(?:kra|krz|ora|psd|png|jpe?g|webp|gif|tiff?|exr|svg|bmp)"
 _IN_QUOTES = r"(?:\\(?P=q)|(?!(?P=q))[^\n])"        # \" inside "..." too
 _QUOTED_PATH = re.compile(r"(?P<q>['\"])" + _ROOT + r"(?P<rest>" + _IN_QUOTES + r"+)(?P=q)")
 _BARE_PATH = re.compile(r"(?<![\w/\\.<])" + _ROOT
-                        + r"(?P<rest>[^\s'\"<>|:](?:[^'\"<>|:\n]|(?<=\w)'(?=\w))*)")
+                        + r"(?P<rest>[^\s'\"<>|:][^\n]*)")
 _QUOTED_PICTURE = re.compile(r"(?P<q>['\"])" + _IN_QUOTES + r"{1,300}?" + _TYPES + r"(?P=q)",
                              re.IGNORECASE)
 _BARE_PICTURE = re.compile(r"(?:^|(?<=[\"<>|:]))([^\S\n]*)[^\"<>|:\n]*" + _TYPES + r"\b",
